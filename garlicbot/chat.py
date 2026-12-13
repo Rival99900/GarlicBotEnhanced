@@ -40,8 +40,8 @@ def message_chunks(text: str, limit: int = 1900):
 
 def no_answer_card():
     return card(
-        "I can't answer right now",
-        "The AI services didn't respond. Try again in a minute, or post the exact error in #issues-and-help.",
+        "Support temporarily unavailable",
+        "I couldn't get a response from the available AI services. Try again later or ask in #issues-and-help.",
         color=Colors.MUTED,
     )
 
@@ -149,10 +149,11 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
 
     try:
         answer = await ai.claude_call(prompt, system_prompt=system_prompt or None, image_paths=image_paths or None)
+        answer = LEAKED_MARKUP_RE.sub("", answer or "").strip()
         if not answer:
+            log.warning("No usable AI answer for message %s", message.id)
             await reply_card(message, no_answer_card())
             return
-        answer = LEAKED_MARKUP_RE.sub("", answer).strip()
         destination = target or message.channel
         chunks = list(message_chunks(answer))
         if outbound:
