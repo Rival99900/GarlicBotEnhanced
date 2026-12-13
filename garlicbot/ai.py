@@ -258,7 +258,7 @@ async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allo
     if image_paths:
         prompt += "\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. Ask for the exact error text if needed."
     for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-        result = await _try_provider("Gemini " + model, lambda: gemini_call(prompt, system_prompt, model), 95)
+        result = await _try_provider("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model), 95)
         if result:
             return result
     if allow_kimi:
