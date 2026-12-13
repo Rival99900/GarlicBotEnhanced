@@ -167,6 +167,7 @@ class PlayStationErrorTests(unittest.TestCase):
 class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.user = bot_user()
+        self.message_id = 1000
         for target, name, value in (
             (garlicbot.tickets, "close_from_message", AsyncMock(return_value=False)),
             (garlicbot.tickets, "follow_ticket", AsyncMock(return_value=False)),
@@ -193,15 +194,27 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
 
     async def ask(self, text, mention=False):
         message = fake_message(text, user=self.user, mention=mention)
+        self.message_id += 1
+        message.id = self.message_id
         with patch("garlicbot.moderation.check", AsyncMock(return_value={"flag": False})):
             await garlicbot.on_message(message)
         return message
+
+    async def test_queue_mention_and_duplicate_message(self):
+        message = await self.ask("<@222> queue", mention=True)
+        self.assertIn("Free queue", view_text(sent_view(message.reply)))
+        garlicbot._mention_cooldowns.clear()
+        await garlicbot._answer_mention(message, message.content)
+        self.assertEqual(message.reply.await_count, 1)
+        chat.reply.assert_not_awaited()
 
     async def test_priority_questions_to_the_bot_get_the_priority_card(self):
         for text in ("<@222> priority", "<@222> priority queue", "<@222> what is priority",
                      "<@222> what's the priority queue?", "<@222> how do i get priority", "<@222> prio?"):
             with self.subTest(text=text):
                 garlicbot._mention_cooldowns.clear()
+                autoresponse._last.clear()
+                autoresponse._card_last.clear()
                 message = await self.ask(text, mention=True)
                 self.assertIn("👑 GarlicSaves Priority", view_text(sent_view(message.reply)))
         chat.reply.assert_not_awaited()
