@@ -195,6 +195,22 @@ def payment_limited(text, phrases=None):
                     and re.search(r"\b(?:priority|free|queue|country|payment|garlicsaves|garlic|card)\b", value)))
 
 
+def free_help_requested(value, text):
+    """Require a request or a concise availability report, not just queue words."""
+    value = value.strip()
+    if re.search(r"\b(?:basically|reminds me of|is like|looks like|feels like|compared to|just a joke)\b", value):
+        return False
+    if re.fullmatch(r"free(?: queue| processing| decrypt| alternative)?", value):
+        return True
+    if re.search(r"\b(?:when|eta|how long|what date|what time|any update)\b", value):
+        return True
+    if re.search(r"^(?:(?:hey|bro|yo|please|guys)\s+)*(?:is|are|can|could|does|do|how|where|why|will|would|any|what)\b", value):
+        return True
+    if re.search(r"\bfree(?: queue| processing)?\s+(?:(?:is|still|is still)\s+)?(?:down|offline|closed|suspended|unavailable|not working|isn't working|doesn't work|dont work|don't work)\b", value):
+        return True
+    return "?" in text and bool(re.search(r"\b(?:available|open|back|working|decrypt|process|access|queue)\b", value))
+
+
 def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=(), payment_triggers=None):
     normalized = " " + normalize(text) + " "
     # Refund and billing discussions need staff assistance, not sales cards.
@@ -259,7 +275,7 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         if re.search(r"\b(?:garlic|garlicsaves|garlic saves)\b", normalized) and re.search(
                 r"\b(?:down|downed|offline|not working|isn't working|back up|unavailable)\b", normalized):
             return "service"
-        if re.search(r"\bfree\b", normalized) and re.search(
+        if free_help_requested(normalized, text) and re.search(r"\bfree\b", normalized) and re.search(
                 r"\b(?:queue|processing|decrypt|decrypting|back up|back|available|working again|"
                 r"open again|reopen|closed|suspended|alternative|up)\b", normalized):
             # Avoid unrelated free products, giveaways and other casual conversation.
@@ -271,6 +287,8 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
     for trigger in triggers:
         phrase = normalize(trigger)
         if phrase and (" " + phrase + " ") in normalized:
+            if phrase in DEFAULTS["triggers"] and "free" in phrase.split() and not free_help_requested(normalized, text):
+                continue
             return "phrase:" + phrase
     return None
 
