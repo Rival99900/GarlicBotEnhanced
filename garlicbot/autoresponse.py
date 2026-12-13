@@ -198,7 +198,7 @@ def payment_limited(text, phrases=None):
 def free_help_requested(value, text):
     """Require a request or a concise availability report, not just queue words."""
     value = value.strip()
-    if re.search(r"\b(?:basically|reminds me of|is like|looks like|feels like|compared to|just a joke)\b", value):
+    if re.search(r"\b(?:basically|reminds me of|is like|looks like|feels like|compared to|just a joke|free can be|rename|name it|call it)\b", value):
         return False
     if re.fullmatch(r"free(?: queue| processing| decrypt| alternative)?", value):
         return True
@@ -226,6 +226,8 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         return None
     if context_matching:
         normalized = re.sub(r"\b(?:que|queu)\b", "queue", normalized)
+        normalized = re.sub(r"\bpriority q\b", "priority queue", normalized)
+        normalized = re.sub(r"\bhow (?:tf|the hell|the fuck)\b", "how", normalized)
         normalized = re.sub(r"\b(?:priorty|prioriy|prior)\b", "priority", normalized)
         normalized = re.sub(r"\bgarlicsave\b", "garlicsaves", normalized)
         normalized = re.sub(r"\btmr\b", "tomorrow", normalized)
