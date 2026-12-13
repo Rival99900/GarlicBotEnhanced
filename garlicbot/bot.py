@@ -17,9 +17,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import autoresponse, chat, config, moderation, playstation_errors, support, tickets
+from . import ai, autoresponse, chat, config, moderation, playstation_errors, support, tickets
 from .config import log
-from .gt_discord import authorized, handle_gt_mention, register_gt_diagnostics
+from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
 from .members import has_roles, is_staff
 from .status import closed_message, fetch_status, save_closed_message, status_card
 from .ui import Colors, Link, card, reply_card, send_card
@@ -89,6 +89,73 @@ async def queue_message_command(interaction: discord.Interaction, message: str |
         return
     await interaction.response.send_message(
         "Queue message saved.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="help", description="Show GarlicBot support commands")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def help_command(interaction: discord.Interaction):
+    await interaction.response.send_message(view=card(
+        "GarlicBot - Help",
+        "**/priority** - Priority information\n**/queue** - Live queue status\n"
+        "**/error** - PlayStation and GarlicTransfer error lookup",
+        "Mention GarlicBot for other support questions.",
+        color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL)]),
+        ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="error", description="Look up a PlayStation or GarlicTransfer error code")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def error_command(interaction: discord.Interaction, code: str):
+    code = code.strip().upper()
+    if GT_ERROR_RE.fullmatch(code):
+        entry = gt_diagnostics.get(code)
+        view = response_view(entry) if entry else card("Unknown GarlicTransfer code", "Check the exact diagnostic code.", color=Colors.MUTED)
+        await interaction.response.send_message(view=view, allowed_mentions=discord.AllowedMentions.none())
+        return
+    found = playstation_errors.find_code(code)
+    if not found or found.upper() != code:
+        await interaction.response.send_message("Enter an exact error code, such as CE-108255-1 or GT-AUTH-001.", ephemeral=True)
+        return
+    await interaction.response.defer(thinking=True)
+    await interaction.followup.send(view=await playstation_errors.error_reply(found),
+                                    allowed_mentions=discord.AllowedMentions.none())
+
+
+def ai_status_card():
+    lines = []
+    now = time.monotonic()
+    for name, state in sorted(ai.provider_health.items()):
+        status = "Cooling down" if state["retry_at"] > now else "Last call failed" if state["streak"] else "Last call succeeded"
+        lines.append(f"**{name}** - {status} | OK: {state['success']} | Failed: {state['failure']}")
+    totals = "\n".join(f"{key.replace('_', ' ').capitalize()}: {value}" for key, value in sorted(ai.ai_counts.items()))
+    return card("GarlicBot - AI status", "\n".join(lines) or "No provider attempts recorded yet.",
+                totals or "No requests recorded yet.", "Statistics are since the current process started.", color=Colors.INFO)
+
+
+@bot.tree.command(name="ai_status", description="View private AI provider health")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=False, dms=True, private_channels=True)
+async def ai_status_command(interaction: discord.Interaction):
+    if not autoresponse.editor_authorized(interaction):
+        await interaction.response.send_message("Not authorized.", ephemeral=True)
+        return
+    await interaction.response.send_message(view=ai_status_card(), ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="manage", description="Open the private GarlicBot management panel")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=False, dms=True, private_channels=True)
+async def manage_command(interaction: discord.Interaction):
+    if not autoresponse.editor_authorized(interaction):
+        await interaction.response.send_message("Not authorized.", ephemeral=True)
+        return
+    from .response_editor import EditorView
+
+    await interaction.response.send_message("GarlicBot management - choose a card or setting.",
+                                            view=EditorView(interaction.user.id), ephemeral=True)
 
 
 # Lifecycle ----------------------------------------------------------------
