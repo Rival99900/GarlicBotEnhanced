@@ -33,6 +33,7 @@ gt_diagnostics = register_gt_diagnostics(bot)
 autoresponse.register(bot)
 
 _mention_cooldowns: dict[int, float] = {}
+_answered_mentions: dict[int, float] = {}
 _background: set[asyncio.Task] = set()
 
 
@@ -261,12 +262,20 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     role_id = _bot_role_id(message.guild)
     if not _addressed_to_bot(message, role_id):
         return False
-    clean = text.replace(f"<@{bot.user.id}>", "")
+    clean = text.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
     if role_id:
         clean = clean.replace(f"<@&{role_id}>", "")
     clean = clean.strip()
     if not clean:
         return True
+    # Reserve a message before any await/background reply, including in mod-log.
+    now = time.monotonic()
+    for key in list(_answered_mentions):
+        if now - _answered_mentions[key] > 600:
+            del _answered_mentions[key]
+    if message.id in _answered_mentions:
+        return True
+    _answered_mentions[message.id] = now
     is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
     if not is_modlog:
         now = time.time()
@@ -275,6 +284,9 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
         _mention_cooldowns[message.author.id] = now
     if support.latest_release_requested(clean):
         await reply_card(message, support.latest_release_card())
+        return True
+    if clean.casefold().strip(" ?!.") in ("queue", "status", "queue status", "server status"):
+        await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load())))
         return True
     if support.priority_question(clean):
         await reply_card(message, support.priority_card())
