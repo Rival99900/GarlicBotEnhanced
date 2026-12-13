@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import re
 import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import discord
 
@@ -124,7 +126,26 @@ def _target_channel(message: discord.Message, text: str):
     return None
 
 
+def claim_ai_message(bot_id: int, message_id: int) -> bool:
+    """Atomic same-host deduplication across bot processes sharing this database."""
+    path = Path(os.environ.get("GARLICBOT_AI_CLAIMS_FILE", "~/.garlicbot_ai_claims.sqlite3")).expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(path, timeout=3) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS claims (bot TEXT, message TEXT, created REAL, PRIMARY KEY (bot, message))")
+            db.execute("DELETE FROM claims WHERE created < ?", (time.time() - 86400,))
+            result = db.execute("INSERT OR IGNORE INTO claims VALUES (?, ?, ?)",
+                                (str(bot_id), str(message_id), time.time()))
+            return result.rowcount == 1
+    except (OSError, sqlite3.Error) as exc:
+        log.error("AI message claim unavailable: %s", type(exc).__name__)
+        return False
+
+
 async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool = False) -> None:
+    if not claim_ai_message(bot_user.id, message.id):
+        log.info("Skipping duplicate or unclaimed AI message %s", message.id)
+        return
     lines = await _history(message, text, bot_user, is_modlog)
     context = ""
     if lines:
@@ -152,6 +173,14 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
         answer = LEAKED_MARKUP_RE.sub("", answer or "").strip()
         if not answer:
             log.warning("No usable AI answer for message %s", message.id)
+            # Avoid a noisy failure card if another instance already replied.
+            try:
+                async for recent in message.channel.history(limit=50, after=message):
+                    ref = getattr(recent, "reference", None)
+                    if recent.author.id == bot_user.id and getattr(ref, "message_id", None) == message.id:
+                        return
+            except discord.HTTPException:
+                pass
             await reply_card(message, no_answer_card())
             return
         destination = target or message.channel
