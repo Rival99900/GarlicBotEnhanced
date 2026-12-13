@@ -1,5 +1,8 @@
 """Components V2 cards and the canned answers."""
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -332,6 +335,30 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        claims = patch.dict(os.environ, {
+            "GARLICBOT_AI_CLAIMS_FILE": str(Path(directory.name) / "claims.sqlite3"),
+        })
+        claims.start()
+        self.addCleanup(claims.stop)
+
+    def test_duplicate_claims(self):
+        self.assertTrue(chat.claim_ai_message(222, 999))
+        self.assertFalse(chat.claim_ai_message(222, 999))
+        self.assertTrue(chat.claim_ai_message(222, 1000))
+        self.assertTrue(chat.claim_ai_message(223, 999))
+
+    async def test_duplicate_reply_is_suppressed(self):
+        message = fake_message("hi", user=bot_user())
+        with patch("garlicbot.ai.claude_call", AsyncMock(return_value="Hello")) as provider, \
+                patch("garlicbot.knowledge.knowledge", lambda: ""):
+            await chat.reply(message, "hi", bot_user())
+            await chat.reply(message, "hi", bot_user())
+        provider.assert_awaited_once()
+        message.reply.assert_awaited_once_with("Hello")
+
     async def test_no_ai_answer_gets_a_card(self):
         message = fake_message("help me", user=bot_user())
         with patch("garlicbot.ai.claude_call", AsyncMock(return_value=None)), \
