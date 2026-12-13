@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
+from collections import Counter
 
 import aiohttp
 
@@ -216,26 +218,80 @@ def usable_answer(result):
     return cleaned or None
 
 
-async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True):
+# Process-local aggregate health; no prompts, user IDs or credentials are retained.
+provider_health = {}
+ai_counts = Counter()
+_ai_slots = asyncio.Semaphore(3)
+_ai_waiting = 0
+
+
+async def _try_provider(name, call, timeout):
+    now = time.monotonic()
+    state = provider_health.setdefault(name, {"success": 0, "failure": 0, "streak": 0, "retry_at": 0})
+    if state["retry_at"] > now:
+        ai_counts["provider_skips"] += 1
+        return None
+    try:
+        result = usable_answer(await asyncio.wait_for(call(), timeout=timeout))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log.warning("AI provider %s failed: %s", name, type(exc).__name__)
+        result = None
+    if result:
+        state["success"] += 1
+        state["streak"] = 0
+        state["retry_at"] = 0
+    else:
+        state["failure"] += 1
+        state["streak"] += 1
+        if state["streak"] >= 3:
+            state["retry_at"] = time.monotonic() + 60
+    return result
+
+
+async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi):
     cli_context = system_prompt[:120_000] if system_prompt else None
-    # Try providers sequentially. Never publish an intermediate failure.
-    result = usable_answer(await claude_cli_call(prompt, cli_context, image_paths))
+    result = await _try_provider("Claude", lambda: claude_cli_call(prompt, cli_context, image_paths), 95)
     if result:
         return result
     if image_paths:
-        # Text-only providers cannot inspect the screenshot.
         prompt += "\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. Ask for the exact error text if needed."
     for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-        result = usable_answer(await gemini_call(prompt, system_prompt, model))
+        result = await _try_provider("Gemini " + model, lambda: gemini_call(prompt, system_prompt, model), 95)
         if result:
             return result
     if allow_kimi:
-        result = usable_answer(await kimi_cli_call(prompt, system_prompt))
+        result = await _try_provider("Kimi", lambda: kimi_cli_call(prompt, system_prompt), 125)
         if result:
             return result
     if allow_ollama:
-        result = usable_answer(await ollama_call(prompt, system_prompt))
+        result = await _try_provider("Ollama", lambda: ollama_call(prompt, system_prompt), 95)
         if result:
             return result
-    log.warning("All enabled AI providers returned no usable answer")
     return None
+
+
+async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True):
+    global _ai_waiting
+    ai_counts["requests"] += 1
+    if _ai_waiting >= 12:
+        ai_counts["busy"] += 1
+        return None
+    _ai_waiting += 1
+    try:
+        try:
+            await asyncio.wait_for(_ai_slots.acquire(), timeout=20)
+        except asyncio.TimeoutError:
+            ai_counts["busy"] += 1
+            return None
+        try:
+            result = await _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi)
+            ai_counts["answered" if result else "failed"] += 1
+            if not result:
+                log.warning("All available AI providers returned no usable answer")
+            return result
+        finally:
+            _ai_slots.release()
+    finally:
+        _ai_waiting -= 1
