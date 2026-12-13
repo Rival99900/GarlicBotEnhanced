@@ -170,3 +170,12 @@ class FreeQueueConversationTests(unittest.TestCase):
                         "can i decrypt for free", "any eta for the free queue"):
             with self.subTest(message=message):
                 self.assertIsNotNone(autoresponse.match_key(message, triggers))
+
+
+class InformalQueueIntentTests(unittest.TestCase):
+    def test_informal_purchase_and_naming_chat(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        self.assertEqual(autoresponse.match_key("how tf i get priority q", triggers), "priority")
+        self.assertEqual(autoresponse.match_key("how the hell do i get priority", triggers), "priority")
+        self.assertIsNone(autoresponse.match_key("Free can be free queue pls", triggers))
+        self.assertIsNone(autoresponse.match_key("rename the free queue please", triggers))
