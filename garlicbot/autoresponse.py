@@ -46,6 +46,12 @@ DEFAULTS = {
     "reopening_title": "GarlicSaves - Free Queue",
     "reopening_message": "You can still process your saves with Priority.",
     "reopening_eta": "No ETA yet",
+    "payment_title": "GarlicSaves - Free Queue",
+    "payment_message": "There is currently no confirmed reopening date for the free queue.",
+    "payment_color": "#5865F2",
+    "payment_button": "Live stats",
+    "payment_url": config.STATUS_URL,
+    "payment_triggers": ["not available in my country", "payment was declined", "payment declined", "payment method not supported", "unsupported payment method", "cannot afford priority", "can't afford priority"],
     "notice_stats_button": "Live stats",
     "notice_stats_url": config.STATUS_URL,
     "reopening_color": "#5865F2",
@@ -181,7 +187,15 @@ def normalize(text):
     return " ".join(re.findall(r"[\w']+", text.casefold().replace("’", "'")))
 
 
-def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=()):
+def payment_limited(text, phrases=None):
+    value = normalize(text)
+    phrases = DEFAULTS["payment_triggers"] if phrases is None else phrases
+    return (any(normalize(p) and (" " + normalize(p) + " ") in (" " + value + " ") for p in phrases)
+            or bool(re.search(r"\b(?:can'?t|cannot|cant|unable to|don'?t have|do not have)\s+(?:buy|pay|afford|purchase|upgrade|a supported payment method)\b", value)
+                    and re.search(r"\b(?:priority|free|queue|country|payment|garlicsaves|garlic|card)\b", value)))
+
+
+def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=(), payment_triggers=None):
     normalized = " " + normalize(text) + " "
     # Refund and billing discussions need staff assistance, not sales cards.
     if re.search(r"\b(?:refund\w*|chargeback\w*|pirate a paid service|paid cooldown|paid coldown)\b", normalized):
@@ -190,11 +204,22 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         return None
     if re.search(r"\b(?:bring back|open the queue|ban gta saves)\b", normalized) and "?" not in text:
         return None
+    if payment_limited(text, payment_triggers):
+        if re.search(r"\b(?:free|queue|when|eta|working|back)\b", normalized):
+            return "payment"
+        return None
     if context_matching:
         normalized = re.sub(r"\b(?:que|queu)\b", "queue", normalized)
         normalized = re.sub(r"\b(?:priorty|prioriy|prior)\b", "priority", normalized)
         normalized = re.sub(r"\bgarlicsave\b", "garlicsaves", normalized)
         normalized = re.sub(r"\btmr\b", "tomorrow", normalized)
+        purchase_question = re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
+        if purchase_question and (
+                re.search(r"\b(?:upgrade|buy|pay|purchase|get)\b", normalized)
+                and (re.search(r"(?:\$\s*5\b|\b5\s*\$|\b5\s+dollars?\b)", text, re.I)
+                     or re.search(r"\b(?:paid queue|fast access|paid access)\b", normalized))
+                or re.search(r"\bskip (?:the )?free queue\b", normalized)):
+            return "priority"
         if (re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
                 and re.search(r"\b(?:priority|queue bypass)\b", normalized)
                 and re.search(r"\b(?:buy|get|pay|purchase|link|url)\b", normalized)
@@ -284,6 +309,21 @@ def reopening_card(settings):
                 links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡")])
 
 
+def payment_card(settings, result=None):
+    if result is None or (result.ok and result.stats.get("free_queue_closed") is True):
+        summary = "🔴 **Status:** Suspended\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
+        message = settings["payment_message"]
+    elif result.ok and result.stats.get("free_queue_closed") is False:
+        summary = "🟢 **Status:** Open"
+        message = "Free queue access is currently open."
+    else:
+        summary = "⚠️ **Status:** Unconfirmed"
+        message = "Free queue availability could not be confirmed. Check live stats for updates."
+    return card(settings["payment_title"], summary, message,
+                color=int(settings["payment_color"][1:], 16),
+                links=[Link(settings["payment_button"], settings["payment_url"], "📊")])
+
+
 def next_response(settings, stats):
     global _next_variant
     variant = _next_variant if settings["variant2_enabled"] else 1
@@ -325,12 +365,12 @@ async def respond(message, text):
     if not settings["enabled"] or not channel_allowed(message, settings):
         return False
     intent = match_key(text, settings["triggers"], settings["context_matching"], settings["reopening_triggers"],
-                       settings["service_triggers"], settings["priority_triggers"])
+                       settings["service_triggers"], settings["priority_triggers"], settings["payment_triggers"])
     now = time.monotonic()
     channel = message.channel.id
     actor = (channel, message.author.id)
     previous = _context.get(actor)
-    if intent is None and settings["context_matching"] and previous and now - previous[0] < settings["followup_seconds"]:
+    if intent is None and not payment_limited(text, settings["payment_triggers"]) and settings["context_matching"] and previous and now - previous[0] < settings["followup_seconds"]:
         intent = followup_intent(text, previous[1])
     if intent is None:
         return False
@@ -354,7 +394,9 @@ async def respond(message, text):
         await send_once(message, priority_card(), "priority", settings, now)
         return True
     result = await cached_status(settings)
-    if result.ok and result.stats.get("free_queue_closed") is True:
+    if intent == "payment":
+        await send_once(message, payment_card(settings, result), "payment", settings, now)
+    elif result.ok and result.stats.get("free_queue_closed") is True:
         view = (status_card(result) if intent == "service" else reopening_card(settings)
                 if intent == "reopening" else next_response(settings, result.stats))
         await send_once(message, view, intent if intent in ("service", "reopening") else "free", settings, now)
@@ -381,7 +423,7 @@ async def send_once(message, view, kind, settings, now):
 def edit_setting(field, value):
     settings = load()
     value = value.strip()
-    base_field = field.removeprefix("variant2_").removeprefix("reopening_").removeprefix("priority_").removeprefix("queue_")
+    base_field = field.removeprefix("variant2_").removeprefix("reopening_").removeprefix("priority_").removeprefix("queue_").removeprefix("payment_")
     if field in ("queue_priority_button", "queue_priority_url", "queue_outage_title", "queue_unreachable_title",
                  "queue_outage_message", "queue_outage_color", "queue_unreachable_color"):
         base_field = field.rsplit("_", 1)[-1]
@@ -395,7 +437,7 @@ def edit_setting(field, value):
         raise ValueError()
     if field.startswith("reopening_") and base_field not in ("title", "message", "color", "button", "url", "triggers"):
         raise ValueError()
-    if field in ("triggers", "reopening_triggers", "service_triggers", "priority_triggers"):
+    if field in ("triggers", "reopening_triggers", "service_triggers", "priority_triggers", "payment_triggers"):
         phrases = list(dict.fromkeys(t.strip() for t in value.split(",") if t.strip()))
         if len(phrases) > 50 or any(len(t) > 120 or not normalize(t) for t in phrases):
             raise ValueError()
@@ -497,9 +539,11 @@ def register(bot):
         await interaction.response.send_message("Saved.", ephemeral=True)
 
     @group.command(name="preview", description="Preview the saved automatic response")
-    async def preview(interaction: discord.Interaction, variant: app_commands.Range[int, 1, 5] = 1):
+    async def preview(interaction: discord.Interaction, variant: app_commands.Range[int, 1, 6] = 1):
         if await check(interaction):
-            if variant == 4:
+            if variant == 6:
+                view = payment_card(load())
+            elif variant == 4:
                 from .support import priority_card
 
                 view = priority_card()
@@ -529,7 +573,7 @@ def register(bot):
         if await check(interaction):
             settings = load()
             intent = match_key(message, settings["triggers"], settings["context_matching"], settings["reopening_triggers"],
-                       settings["service_triggers"], settings["priority_triggers"])
+                       settings["service_triggers"], settings["priority_triggers"], settings["payment_triggers"])
             result = f"Trigger matched: {intent}" if settings["enabled"] and intent else "No active match."
             await interaction.response.send_message(result,
                                                     ephemeral=True)
