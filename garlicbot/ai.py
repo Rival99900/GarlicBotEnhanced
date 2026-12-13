@@ -126,6 +126,7 @@ def _utf8_truncate(text, limit):
 
 
 async def kimi_cli_call(prompt, system_prompt=None):
+    proc = None
     try:
         context = _utf8_truncate(system_prompt, 90_000) if system_prompt else ""
         prompt = _utf8_truncate(prompt, 24_000)
@@ -154,7 +155,15 @@ async def kimi_cli_call(prompt, system_prompt=None):
             elif line.strip():
                 lines.append(line.strip())
         return "\n".join(lines).strip() or None
-    except asyncio.TimeoutError:
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         log.warning("kimi timeout")
         return None
     except Exception as e:
@@ -163,6 +172,7 @@ async def kimi_cli_call(prompt, system_prompt=None):
 
 
 async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
+    proc = None
     try:
         cmd = [CLAUDE_BIN, "-p", "--model", CLAUDE_MODEL]
         if system_prompt:
@@ -183,7 +193,15 @@ async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
             log.warning("claude exit=%d", proc.returncode)
             return None
         return out.decode(errors="replace").strip() or None
-    except asyncio.TimeoutError:
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         log.warning("claude timeout")
         return None
     except Exception as e:
@@ -191,20 +209,33 @@ async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
         return None
 
 
+def usable_answer(result):
+    if not isinstance(result, str):
+        return None
+    cleaned = re.sub(r"</?(?:result|antml:[a-z_]+|function_calls?|invoke)[^>]*>", "", result).strip()
+    return cleaned or None
+
+
 async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True):
     cli_context = system_prompt[:120_000] if system_prompt else None
-    if not image_paths:
-        result = await claude_cli_call(prompt, cli_context)
+    # Try providers sequentially. Never publish an intermediate failure.
+    result = usable_answer(await claude_cli_call(prompt, cli_context, image_paths))
+    if result:
+        return result
+    if image_paths:
+        # Text-only providers cannot inspect the screenshot.
+        prompt += "\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. Ask for the exact error text if needed."
+    for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
+        result = usable_answer(await gemini_call(prompt, system_prompt, model))
         if result:
             return result
-        result = await gemini_call(prompt, system_prompt)
+    if allow_kimi:
+        result = usable_answer(await kimi_cli_call(prompt, system_prompt))
         if result:
             return result
-        result = await gemini_call(prompt, system_prompt, GEMINI_FALLBACK_MODEL)
+    if allow_ollama:
+        result = usable_answer(await ollama_call(prompt, system_prompt))
         if result:
             return result
-        if allow_ollama:
-            return await ollama_call(prompt, system_prompt)
-        return None
-    return await claude_cli_call(prompt, cli_context, image_paths)
-
+    log.warning("All enabled AI providers returned no usable answer")
+    return None
