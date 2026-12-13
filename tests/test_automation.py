@@ -149,3 +149,24 @@ class PaymentIntentTests(unittest.TestCase):
         for message in ("Bro's doing allat for $5", "I can't buy Priority", "I paid $5"):
             with self.subTest(message=message):
                 self.assertIsNone(autoresponse.match_key(message, triggers))
+
+
+class FreeQueueConversationTests(unittest.TestCase):
+    def test_casual_queue_statements(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("Free queue is basically a food bank in Africa",
+                        "Free queue is like a lottery",
+                        "I love the free queue",
+                        "Everyone keeps talking about the free queue",
+                        "The free queue is a joke",
+                        "Free queue makes me laugh"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+
+    def test_real_queue_requests(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("free", "free queue", "is free up", "is the free queue open",
+                        "when will free come back", "free queue not working",
+                        "can i decrypt for free", "any eta for the free queue"):
+            with self.subTest(message=message):
+                self.assertIsNotNone(autoresponse.match_key(message, triggers))
