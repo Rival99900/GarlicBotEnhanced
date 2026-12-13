@@ -334,9 +334,46 @@ async def _moderate(message: discord.Message, text: str) -> None:
         outcome.problems))
 
 
+async def _handle_mod_request(message: discord.Message) -> bool:
+    """A moderation request from an allowlisted bot.
+
+    The message is written to read as ordinary chat, so it is parsed loosely:
+    garlicbot must be mentioned, one of the mute actions must appear as a word,
+    and the first other mention is the target.
+
+        @garlicbot mute_5m @someone asked the same question 4 times in 10 minutes
+    """
+    if not message.guild or bot.user is None or bot.user not in message.mentions:
+        return False
+    target = next((m for m in message.mentions if m.id != bot.user.id), None)
+    if not isinstance(target, discord.Member):
+        return False
+    action = next((word for word in message.content.split() if word in config.MUTE_DURATIONS), None)
+    if action is None:
+        return False
+    # Same exemptions as every other path: trusted members are not moderated.
+    if has_roles(target) or is_staff(target):
+        log.info("mod request for %s ignored: trusted member", target.display_name)
+        return False
+
+    reason = message.content.split(target.mention, 1)[-1].strip()[:500] or "requested by a bot"
+    log.info("  REQUEST from %s in #%s: %s on %s | %s", message.author, message.channel.name,
+             action, target.display_name, reason[:120])
+    outcome = await moderation.apply_to_member(
+        target, action, reason, moderation.channel_label(message.channel))
+    await moderation.post_mod_log(
+        moderation.find_log_channel(message.guild),
+        moderation.mod_log_card(outcome.action, target, moderation.channel_label(message.channel),
+                                reason, message.content, problems=outcome.problems),
+    )
+    return True
+
+
 @bot.event
 async def on_message(message: discord.Message):
     if message.author.bot:
+        if message.author.id in config.MOD_REQUEST_BOTS:
+            await _handle_mod_request(message)
         return
     if not message.guild:
         if message.content:

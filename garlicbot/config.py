@@ -72,6 +72,14 @@ RELEASES_URL = "https://github.com/earthonion/GarlicTransfer/releases/latest"
 FREE_QUEUE_LIMIT = 500
 
 # Moderation
+# Bots allowed to ask for a moderation action, by user ID. Empty by default, so
+# nothing changes until a deployment opts in. Only mutes are ever accepted; see
+# moderation.apply_to_member.
+MOD_REQUEST_BOTS = frozenset(
+    int(part) for part in os.environ.get("GARLICBOT_MOD_REQUEST_BOTS", "").replace(";", ",").split(",")
+    if re.fullmatch(r"[0-9]{1,20}", part.strip())
+)
+
 MUTE_DURATIONS = {
     "mute_5m": timedelta(minutes=5),
     "mute_30m": timedelta(minutes=30),

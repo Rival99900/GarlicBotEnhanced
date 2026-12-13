@@ -204,6 +204,33 @@ async def apply(message: discord.Message, verdict: dict, remove_message: bool = 
     return outcome
 
 
+async def apply_to_member(member: discord.Member, action: str, reason: str,
+                          channel_name: str) -> Outcome:
+    """Time out a member who is not the author of the triggering message.
+
+    apply() punishes message.author, which is the right thing for a message the
+    bot judged itself. A request from another bot names someone else, so the
+    member is passed in directly.
+
+    Only mutes are accepted. A requesting bot must not be able to ask for a ban,
+    whatever it sends.
+    """
+    outcome = Outcome(action)
+    if action not in MUTE_DURATIONS:
+        outcome.problems.append(f"Refused {action!r}: only mutes can be requested.")
+        log.warning("  %s", outcome.problems[-1])
+        return outcome
+
+    if await _try(outcome.problems, "time out the member",
+                  member.timeout(MUTE_DURATIONS[action], reason=reason)):
+        log.info("  muted %s for %s (requested)", member.display_name, MUTE_LABELS[action])
+    await _dm(member, member_notice_card(action, reason, channel_name, False))
+
+    for problem in outcome.problems:
+        log.warning("  %s", problem)
+    return outcome
+
+
 async def post_mod_log(log_channel, view) -> None:
     if log_channel is None:
         return
