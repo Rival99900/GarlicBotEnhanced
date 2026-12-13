@@ -6,6 +6,7 @@ import re
 import sqlite3
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -131,7 +132,7 @@ def claim_ai_message(bot_id: int, message_id: int) -> bool:
     path = Path(os.environ.get("GARLICBOT_AI_CLAIMS_FILE", "~/.garlicbot_ai_claims.sqlite3")).expanduser()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(path, timeout=3) as db:
+        with closing(sqlite3.connect(path, timeout=3)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS claims (bot TEXT, message TEXT, created REAL, PRIMARY KEY (bot, message))")
             db.execute("DELETE FROM claims WHERE created < ?", (time.time() - 86400,))
             result = db.execute("INSERT OR IGNORE INTO claims VALUES (?, ?, ?)",
