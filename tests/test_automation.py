@@ -130,3 +130,22 @@ class EditorAccessTests(unittest.TestCase):
                     autoresponse.edit_setting("editor_ids", str(editor))
                 with self.assertRaises(ValueError):
                     autoresponse.reset_setting("editor_ids")
+
+
+class PaymentIntentTests(unittest.TestCase):
+    def test_payment_questions(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("How to upgrade to 5$", "How do I upgrade to $5?",
+                        "Where do I pay the 5 dollars?", "How do I get the paid queue?",
+                        "How to buy fast access?", "How do I skip the free queue?",
+                        "Where can I buy the $5 upgrade?"):
+            with self.subTest(message=message):
+                self.assertEqual(autoresponse.match_key(message, triggers), "priority")
+        for message in ("I cant buy because from another country, and free dont work When start working???",
+                        "I can't afford Priority, when will free reopen?",
+                        "Payment was declined, when is free back?"):
+            with self.subTest(message=message):
+                self.assertEqual(autoresponse.match_key(message, triggers), "payment")
+        for message in ("Bro's doing allat for $5", "I can't buy Priority", "I paid $5"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
