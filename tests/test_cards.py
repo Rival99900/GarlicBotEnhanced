@@ -338,7 +338,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 patch("garlicbot.knowledge.knowledge", lambda: ""), \
                 patch("garlicbot.knowledge.source_context", lambda: ""):
             await chat.reply(message, "help me", bot_user())
-        self.assertIn("can't answer right now", view_text(sent_view(message.reply)))
+        self.assertIn("Support temporarily unavailable", view_text(sent_view(message.reply)))
 
     async def test_answer_is_plain_text_without_leaked_markup(self):
         message = fake_message("hi", user=bot_user())
