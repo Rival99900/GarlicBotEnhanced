@@ -172,6 +172,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             (garlicbot.tickets, "follow_ticket", AsyncMock(return_value=False)),
             (garlicbot.tickets, "open_ticket", AsyncMock(return_value=False)),
             (garlicbot, "_mention_cooldowns", {}),
+            (garlicbot, "_answered_mentions", {}),
             (garlicbot, "fetch_status", AsyncMock(return_value=StatusResult(True, 0.2, 200, ONLINE))),
             (autoresponse, "fetch_status", AsyncMock(return_value=StatusResult(True, 0.2, 200, dict(ONLINE, free_queue_closed=False)))),
             (autoresponse, "load", lambda: dict(autoresponse.DEFAULTS, channel_cooldown=0, status_cache_seconds=0)),
