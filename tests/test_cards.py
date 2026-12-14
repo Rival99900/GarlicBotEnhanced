@@ -261,6 +261,17 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.reply.await_count, 1)
         chat.reply.assert_not_awaited()
 
+    async def test_informal_priority_link_requests_get_card(self):
+        for text, mention in (("prio link plz", False), ("<@222> prio link plz", True),
+                              ("priority link please", False), ("link for priority pls", False)):
+            with self.subTest(text=text):
+                garlicbot._mention_cooldowns.clear()
+                autoresponse._last.clear()
+                autoresponse._card_last.clear()
+                message = await self.ask(text, mention=mention)
+                self.assertIn("👑 GarlicSaves Priority", view_text(sent_view(message.reply)))
+        chat.reply.assert_not_awaited()
+
     async def test_priority_questions_to_the_bot_get_the_priority_card(self):
         for text in ("<@222> priority", "<@222> priority queue", "<@222> what is priority",
                      "<@222> what's the priority queue?", "<@222> how do i get priority", "<@222> prio?"):
