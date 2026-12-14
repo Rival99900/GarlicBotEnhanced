@@ -62,19 +62,19 @@ DEFAULTS = {
     "priority_triggers": [],
     "priority_title": "👑 GarlicSaves Priority",
     "priority_message": "Get access to the Priority queue for faster save processing.",
-    "priority_details": ("**$1 · Single use**\n"
-                         "• 20 successful API jobs, including PPR\n"
-                         "• Failed jobs do not consume your allowance\n\n"
-                         "**$5 · 30 days (Recommended)**\n"
-                         "• Unlimited successful API jobs\n"
-                         "• 2 active save jobs at a time\n\n"
-                         "**What you can do**\n"
-                         "• PS4 and PS5 save processing\n"
-                         "• Encrypt, decrypt, resign and re-region saves\n"
-                         "• PPR requests for supported transfers\n"
-                         "• Create saves from supported raw files\n\n"
-                         "15 API jobs/minute, including PPR. Jobs are API operations, not save counts. "
-                         "Priority does not fix client, network or save errors."),
+    "priority_details": ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "🎮 **Supported features**\n"
+                         "✓ PS4 & PS5 save processing\n"
+                         "✓ Encrypt, decrypt, resign & re-region\n"
+                         "✓ PPR for supported transfers\n"
+                         "✓ Create saves from supported raw files\n\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
     "priority_color": "#D4AF37",
     "priority_button": "Get Priority",
     "priority_url": config.PRIORITY_URL,
@@ -138,6 +138,19 @@ def load():
                                                   "You can still process your saves with Priority in the meantime."):
                 data["reopening_message"] = DEFAULTS["reopening_message"]
             if data.get("priority_details") in (
+                    ("**$1 · Single use**\n"
+                         "• 20 successful API jobs, including PPR\n"
+                         "• Failed jobs do not consume your allowance\n\n"
+                         "**$5 · 30 days (Recommended)**\n"
+                         "• Unlimited successful API jobs\n"
+                         "• 2 active save jobs at a time\n\n"
+                         "**What you can do**\n"
+                         "• PS4 and PS5 save processing\n"
+                         "• Encrypt, decrypt, resign and re-region saves\n"
+                         "• PPR requests for supported transfers\n"
+                         "• Create saves from supported raw files\n\n"
+                         "15 API jobs/minute, including PPR. Jobs are API operations, not save counts. "
+                         "Priority does not fix client, network or save errors."),
                     "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**",
                     "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**\n\n"
                     "**$1** · 20 successful API jobs\n"
