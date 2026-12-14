@@ -305,6 +305,10 @@ async def _find_error_code(message: discord.Message, text: str) -> str | None:
     code = playstation_errors.find_code(text)
     if code:
         return code
+    # Only inherit an earlier code when the user is actually asking about it.
+    if not re.fullmatch(r"(?i)\s*(?:what(?:\s+is|\x27s)(?:\s+(?:this|that|it|the error|the code))?|(?:what does|does) (?:this|that|it) mean|(?:this|that) (?:error|code)|error(?: code)?|code|explain(?: this| that| it)?|help)[?!.\s]*", text):
+        if not re.search(r"(?i)\b(?:error|code)\b", text):
+            return None
     resolved = getattr(message.reference, "resolved", None) if message.reference else None
     code = playstation_errors.find_code(getattr(resolved, "content", "") or "")
     if code:
@@ -354,6 +358,12 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
         return True
     if clean.casefold().strip(" ?!.") in ("queue", "status", "queue status", "server status"):
         await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load()), show_priority=not has_priority(message.author)))
+        return True
+    if re.fullmatch(r"(?i)(?:priority|prio) (?:discord )?role[?!. ]*", clean):
+        await reply_card(message, card("Priority Discord role",
+                                     "Your Priority role is already assigned." if has_priority(message.author) else
+                                     "Open Account on GarlicSaves and link Discord to the account that has Priority. If the role does not appear, check that you linked the correct account.",
+                                     color=Colors.INFO))
         return True
     if support.priority_question(clean):
         if not has_priority(message.author):
