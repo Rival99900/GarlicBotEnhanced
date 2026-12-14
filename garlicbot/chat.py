@@ -14,7 +14,7 @@ import discord
 
 from . import ai, config, knowledge
 from .config import log
-from .members import is_staff
+from .members import has_priority, is_staff
 from .prompts import HISTORY_PROMPT, MODLOG_PROMPT, REACT_PROMPT
 from .support import HELP_KEYWORDS_RE
 from .ui import Colors, card, message_text, reply_card
@@ -162,6 +162,9 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
     system_prompt = None if is_modlog else knowledge.knowledge()
     if not is_modlog and (message.channel.name == config.HELP_CHANNEL or HELP_KEYWORDS_RE.search(text)):
         system_prompt = (system_prompt or "") + "\n\n" + knowledge.source_context()
+
+    if not is_modlog and has_priority(message.author):
+        system_prompt = (system_prompt or "") + "\n\nThe requesting member already has the Priority queue role. Do not recommend purchasing Priority or ask whether they have it. Provide relevant troubleshooting instead."
 
     target = _target_channel(message, text)
     other_mentions = [user for user in message.mentions if user.id != bot_user.id]
