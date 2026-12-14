@@ -314,6 +314,10 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         normalized = re.sub(r"\b(?:priorty|prioriy|prior|prio)\b", "priority", normalized)
         normalized = re.sub(r"\bgarlicsave\b", "garlicsaves", normalized)
         normalized = re.sub(r"\btmr\b", "tomorrow", normalized)
+        if (re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:is|are|does|can|will)\b", normalized)
+                and re.search(r"\bpriority(?: queue)?\b", normalized)
+                and re.search(r"\b(?:suspended|closed|down|offline|available|working|open|disabled|unavailable|still work)\b", normalized)):
+            return "priority_status"
         purchase_question = re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
         if purchase_question and (
                 re.search(r"\b(?:upgrade|buy|pay|purchase|get)\b", normalized)
@@ -419,6 +423,28 @@ def reopening_card(settings):
                 links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡")])
 
 
+def priority_availability_card(result):
+    if not result.ok:
+        message = "GarlicSaves status is currently unavailable. Priority availability could not be confirmed."
+        color = Colors.WARN
+    elif result.stats.get("priority_queue_closed") is True:
+        message = "🔴 **Priority queue:** Suspended"
+        color = Colors.WARN
+    elif result.stats.get("priority_queue_closed") is False:
+        message = "🟢 **Priority queue:** Open"
+        color = Colors.INFO
+    else:
+        message = "Free queue suspension does not automatically suspend Priority. Live stats do not explicitly confirm whether Priority is open."
+        color = Colors.INFO
+    if result.ok:
+        free = result.stats.get("free_queue_closed")
+        if type(free) is bool:
+            message += "\n" + ("🔴 **Free queue:** Suspended" if free else "🟢 **Free queue:** Open")
+        message += "\n⭐ **Priority jobs queued:** " + count_label(result.stats, "priority_queued")
+    return card("GarlicSaves - Priority Status", message, color=color,
+                links=[Link("Live stats", config.STATUS_URL, "📊")])
+
+
 def payment_card(settings, result=None):
     if result is None or (result.ok and result.stats.get("free_queue_closed") is True):
         summary = "🔴 **Status:** Suspended\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
@@ -506,7 +532,9 @@ async def respond(message, text):
         await send_once(message, priority_card(), "priority", settings, now)
         return True
     result = await cached_status(settings)
-    if intent == "payment":
+    if intent == "priority_status":
+        await send_once(message, priority_availability_card(result), "priority_status", settings, now)
+    elif intent == "payment":
         await send_once(message, payment_card(settings, result), "payment", settings, now)
     elif has_priority(message.author):
         await send_once(message, status_card(result, show_priority=False), "status", settings, now)
