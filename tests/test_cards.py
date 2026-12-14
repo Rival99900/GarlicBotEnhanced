@@ -211,6 +211,15 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(support.PPR_DELAY_RE.search("my ppr is stuck in the queue"))
         self.assertIsNotNone(support.PPR_DELAY_RE.search("ppr_derive taking forever"))
 
+    async def test_save_garage_final_step_error_report_uses_lookup(self):
+        text = "im getting the error code CE-112069-9 for me not being able to transfer data from save garage to my ps5 on the final step"
+        view = playstation_errors.error_card("CE-112069-9", [], "garlicsaves")
+        with patch.object(playstation_errors, "error_reply", AsyncMock(return_value=view)) as lookup:
+            message = await self.ask(text)
+            lookup.assert_awaited_once_with("CE-112069-9")
+            self.assertIn("CE-112069-9", view_text(sent_view(message.reply)))
+            chat.reply.assert_not_awaited()
+
     async def test_unmentioned_error_help_uses_lookup(self):
         view = playstation_errors.error_card("CE-112069-9", [], "garlicsaves")
         with patch.object(playstation_errors, "error_reply", AsyncMock(return_value=view)) as lookup:
