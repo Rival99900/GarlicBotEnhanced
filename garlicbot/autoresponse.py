@@ -62,11 +62,23 @@ DEFAULTS = {
     "priority_triggers": [],
     "priority_title": "👑 GarlicSaves Priority",
     "priority_message": "Get access to the Priority queue for faster save processing.",
-    "priority_details": ("**$1 · Single use**\nUp to 20 successful API jobs, including PPR. Non-refundable.\n\n"
-                         "**$5 · Unlimited for 30 days (Recommended)**\nSubscription or one-time purchase.\n\n"
-                         "• 15 API jobs per minute, including PPR\n"
-                         "• Jobs are API operations, not individual saves\n"
-                         "• Does not fix network, console or save errors"),
+    "priority_details": ("**$1 · Single use**\n"
+                         "• 20 successful API jobs, including PPR\n"
+                         "• Failed jobs do not consume your allowance\n"
+                         "• One-time purchase, non-refundable\n\n"
+                         "**$5 · 30 days (Recommended)**\n"
+                         "• Unlimited successful API jobs\n"
+                         "• 2 active save jobs at a time\n"
+                         "• Up to 3 authorized installations\n"
+                         "• Priority Discord role when linked\n"
+                         "• Subscription or one-time purchase\n\n"
+                         "**What you can do**\n"
+                         "• PS4 and PS5 save processing\n"
+                         "• Encrypt, decrypt, resign and re-region saves\n"
+                         "• PPR requests for supported transfers\n"
+                         "• Create saves from supported raw files\n\n"
+                         "15 API jobs/minute, including PPR. Jobs are API operations, not save counts. "
+                         "Priority does not fix client, network or save errors."),
     "priority_color": "#D4AF37",
     "priority_button": "Get Priority",
     "priority_url": config.PRIORITY_URL,
@@ -134,6 +146,11 @@ def load():
                     "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**\n\n"
                     "**$1** · 20 successful API jobs\n"
                     "**$5** · Unlimited API jobs for 30 days **(Recommended)**\nRate limits apply.",
+                    "**$1 · Single use**\nUp to 20 successful API jobs, including PPR. Non-refundable.\n\n"
+                    "**$5 · Unlimited for 30 days (Recommended)**\nSubscription or one-time purchase.\n\n"
+                    "• 15 API jobs per minute, including PPR\n"
+                    "• Jobs are API operations, not individual saves\n"
+                    "• Does not fix network, console or save errors",
             ):
                 data["priority_details"] = DEFAULTS["priority_details"]
             return {**DEFAULTS, **data}
