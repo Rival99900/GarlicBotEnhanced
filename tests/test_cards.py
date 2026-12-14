@@ -203,6 +203,16 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             await garlicbot.on_message(message)
         return message
 
+    async def test_priority_role_question_gets_linking_help(self):
+        for text in ("how do i get prio role ?", "how to get priority role", "priority role"):
+            with self.subTest(text=text):
+                message = await self.ask(text)
+                result = view_text(sent_view(message.reply))
+                self.assertIn("Link Discord", result)
+                self.assertNotIn("Get Priority", result)
+        self.assertFalse(support.priority_role_question("i already have priority role"))
+        chat.reply.assert_not_awaited()
+
     async def test_priority_member_does_not_get_automatic_purchase_card(self):
         message = fake_message("how do i get priority?", user=self.user)
         message.author.roles = [SimpleNamespace(id=1577883808445894696)]
