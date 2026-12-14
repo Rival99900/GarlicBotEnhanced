@@ -203,6 +203,14 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             await garlicbot.on_message(message)
         return message
 
+    async def test_unmentioned_error_help_uses_lookup(self):
+        view = playstation_errors.error_card("CE-112069-9", [], "garlicsaves")
+        with patch.object(playstation_errors, "error_reply", AsyncMock(return_value=view)) as lookup:
+            message = await self.ask("how i fix CE-112069-9")
+            lookup.assert_awaited_once_with("CE-112069-9")
+            self.assertIn("CE-112069-9", view_text(sent_view(message.reply)))
+            chat.reply.assert_not_awaited()
+
     async def test_priority_role_question_gets_linking_help(self):
         for text in ("how do i get prio role ?", "how to get priority role", "priority role"):
             with self.subTest(text=text):
