@@ -76,6 +76,26 @@ def priority_question(text: str) -> bool:
     return bool(PRIORITY_ONLY_RE.match(without_mentions(text)))
 
 
+def priority_role_question(text: str) -> bool:
+    value = without_mentions(text).strip()
+    return bool(re.fullmatch(
+        r"(?:(?:hey|yo|please|pls)\s+)*(?:(?:how (?:do |can )?i (?:get|claim|receive)|"
+        r"how to (?:get|claim|receive)|where (?:do|can) i (?:get|claim)|"
+        r"why (?:don't|dont|can't|cant) i have|missing)\s+(?:my |the )?)?"
+        r"(?:priority|prio) (?:discord )?role[?!.\s]*", value, re.I))
+
+
+def priority_role_card(already_assigned=False):
+    return card(
+        "⭐ Priority Discord Role",
+        "Your Priority role is already assigned." if already_assigned else
+        "1. Go to **Account** on GarlicSaves.\n"
+        "2. Select **Link Discord** and link your Discord account.\n"
+        "3. Your Priority role should appear if you have active Priority.",
+        color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL)],
+    )
+
+
 def latest_release_requested(text: str) -> bool:
     if re.search(r"\bfirmware\b", text, re.I) and not re.search(r"garlictransfer|garlic transfer", text, re.I):
         return False
