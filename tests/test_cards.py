@@ -203,6 +203,14 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             await garlicbot.on_message(message)
         return message
 
+    def test_ppr_delay_requires_ppr_context(self):
+        for text in ('do i "start transfer" after SG says "PS5 connected. Keep this page open"? or wait longer',
+                     "GarlicTransfer is not working", "transfer stuck at 50%"):
+            with self.subTest(text=text):
+                self.assertIsNone(support.PPR_DELAY_RE.search(text))
+        self.assertIsNotNone(support.PPR_DELAY_RE.search("my ppr is stuck in the queue"))
+        self.assertIsNotNone(support.PPR_DELAY_RE.search("ppr_derive taking forever"))
+
     async def test_unmentioned_error_help_uses_lookup(self):
         view = playstation_errors.error_card("CE-112069-9", [], "garlicsaves")
         with patch.object(playstation_errors, "error_reply", AsyncMock(return_value=view)) as lookup:
