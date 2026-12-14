@@ -67,8 +67,8 @@ DEFAULTS = {
                          "✓ Failed jobs don’t use up your allowance\n\n"
                          "⭐ **$5 | 30 days (Recommended)**\n"
                          "✓ Unlimited successful API jobs\n"
-                         "✓ Process 2 save jobs at once\n\n"
-                         "❤️ **Support GarlicSaves**\n\n"
+                         "✓ Process 2 save jobs at once\n"
+                         "❤️ **Support GarlicSaves**\n"
                          "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
                          "Priority does not fix network, app or save errors."),
     "priority_color": "#D4AF37",
@@ -134,6 +134,15 @@ def load():
                                                   "You can still process your saves with Priority in the meantime."):
                 data["reopening_message"] = DEFAULTS["reopening_message"]
             if data.get("priority_details") in (
+                    ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "❤️ **Support GarlicSaves**\n\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
                     ("🎟️ **$1 | Single use**\n"
                          "✓ 20 successful API jobs, including PPR\n"
                          "✓ Failed jobs don’t use up your allowance\n\n"
