@@ -270,6 +270,17 @@ async def _enforce_outfit_screenshot(message: discord.Message) -> bool:
 async def _canned_answer(message: discord.Message, text: str) -> bool:
     # A mention in front ("@garlicbot how do i get priority") must not hide the question.
     text = support.without_mentions(text) or text
+    # Explicit error-help requests work without a bot mention.
+    code = playstation_errors.find_code(text)
+    if code and re.search(r"\b(?:how|fix|help|what|why|getting|keeps? showing)\b", text, re.I):
+        settings = autoresponse.load()
+        if settings["enabled"] and autoresponse.channel_allowed(message, settings):
+            now = time.monotonic()
+            key = (message.channel.id, message.author.id, "error:" + playstation_errors.normalize_code(code))
+            if now - autoresponse._last.get(key, float("-inf")) >= settings["cooldown"]:
+                autoresponse._last[key] = now
+                await reply_card(message, await playstation_errors.error_reply(code))
+            return True
     if support.priority_role_question(text):
         await reply_card(message, support.priority_role_card(has_priority(message.author)))
         return True
