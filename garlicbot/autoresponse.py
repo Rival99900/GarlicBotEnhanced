@@ -318,6 +318,8 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
                 and re.search(r"\bpriority(?: queue)?\b", normalized)
                 and re.search(r"\b(?:suspended|closed|down|offline|available|working|open|disabled|unavailable|still work)\b", normalized)):
             return "priority_status"
+        if re.fullmatch(r"\s*(?:(?:hey|yo|bro|pls|plz|please)\s+)*(?:priority(?: queue)? (?:link|url)|(?:link|url) (?:for |to )?priority(?: queue)?)(?:\s+(?:pls|plz|please))?\s*", normalized):
+            return "priority"
         purchase_question = re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
         if purchase_question and (
                 re.search(r"\b(?:upgrade|buy|pay|purchase|get)\b", normalized)
