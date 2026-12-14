@@ -199,3 +199,11 @@ class QueueDiscussionTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIsNone(autoresponse.match_key(message, triggers))
         self.assertEqual(autoresponse.match_key("someone have a idea when free queue come back pls?", triggers), "reopening")
+
+
+class PriorityAvailabilityTests(unittest.TestCase):
+    def test_priority_status_questions(self):
+        for message in ("is priority queue also suspended", "is prio down?", "is priority still available?"):
+            with self.subTest(message=message):
+                self.assertEqual(autoresponse.match_key(message, autoresponse.DEFAULTS["triggers"]), "priority_status")
+        self.assertEqual(autoresponse.match_key("how do i get priority?", autoresponse.DEFAULTS["triggers"]), "priority")
