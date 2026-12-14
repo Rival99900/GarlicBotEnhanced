@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 
 from . import config
+from .members import has_priority
 from .status import fetch_status, status_card
 from .ui import Colors, Link, card, reply_card
 
@@ -398,6 +399,8 @@ async def respond(message, text):
         intent = followup_intent(text, previous[1])
     if intent is None:
         return False
+    if has_priority(message.author) and intent == "priority":
+        return True
     _context[actor] = (now, intent)
     key = (*actor, intent)
     for cache in (_last, _channel_last, _card_last):
@@ -420,6 +423,8 @@ async def respond(message, text):
     result = await cached_status(settings)
     if intent == "payment":
         await send_once(message, payment_card(settings, result), "payment", settings, now)
+    elif has_priority(message.author):
+        await send_once(message, status_card(result, show_priority=False), "status", settings, now)
     elif result.ok and result.stats.get("free_queue_closed") is True:
         view = (status_card(result) if intent == "service" else reopening_card(settings)
                 if intent == "reopening" else next_response(settings, result.stats))
