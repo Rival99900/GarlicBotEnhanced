@@ -270,6 +270,9 @@ async def _enforce_outfit_screenshot(message: discord.Message) -> bool:
 async def _canned_answer(message: discord.Message, text: str) -> bool:
     # A mention in front ("@garlicbot how do i get priority") must not hide the question.
     text = support.without_mentions(text) or text
+    if support.priority_role_question(text):
+        await reply_card(message, support.priority_role_card(has_priority(message.author)))
+        return True
     if await autoresponse.respond(message, text):
         return True
     if support.PPR_DELAY_RE.search(text):
@@ -360,11 +363,8 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     if clean.casefold().strip(" ?!.") in ("queue", "status", "queue status", "server status"):
         await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load()), show_priority=not has_priority(message.author)))
         return True
-    if re.fullmatch(r"(?i)(?:priority|prio) (?:discord )?role[?!. ]*", clean):
-        await reply_card(message, card("Priority Discord role",
-                                     "Your Priority role is already assigned." if has_priority(message.author) else
-                                     "Open Account on GarlicSaves and link Discord to the account that has Priority. If the role does not appear, check that you linked the correct account.",
-                                     color=Colors.INFO))
+    if support.priority_role_question(clean):
+        await reply_card(message, support.priority_role_card(has_priority(message.author)))
         return True
     if support.priority_question(clean):
         if not has_priority(message.author):
