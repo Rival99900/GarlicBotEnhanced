@@ -424,25 +424,29 @@ def reopening_card(settings):
 
 
 def priority_availability_card(result):
-    if not result.ok:
-        message = "GarlicSaves status is currently unavailable. Priority availability could not be confirmed."
+    stats = result.stats if result.ok else {}
+    closed = stats.get("priority_queue_closed")
+    free = stats.get("free_queue_closed")
+    if closed is True:
+        priority = "🔴 **Priority queue:** Suspended"
+        message = "Priority processing is currently suspended."
         color = Colors.WARN
-    elif result.stats.get("priority_queue_closed") is True:
-        message = "🔴 **Priority queue:** Suspended"
-        color = Colors.WARN
-    elif result.stats.get("priority_queue_closed") is False:
-        message = "🟢 **Priority queue:** Open"
-        color = Colors.INFO
+    elif closed is False:
+        priority = "🟢 **Priority queue:** Open"
+        message = ("Only the free queue is suspended. Priority users can still submit jobs."
+                   if free is True else "Priority users can submit jobs.")
+        color = 0x57F287
     else:
-        message = "Free queue suspension does not automatically suspend Priority. Live stats do not explicitly confirm whether Priority is open."
-        color = Colors.INFO
-    if result.ok:
-        free = result.stats.get("free_queue_closed")
-        if type(free) is bool:
-            message += "\n" + ("🔴 **Free queue:** Suspended" if free else "🟢 **Free queue:** Open")
-        message += "\n⭐ **Priority jobs queued:** " + count_label(result.stats, "priority_queued")
-    return card("GarlicSaves - Priority Status", message, color=color,
-                links=[Link("Live stats", config.STATUS_URL, "📊")])
+        priority = "🟡 **Priority queue:** Unconfirmed"
+        message = ("The free queue is suspended separately from Priority. Check live stats for updates."
+                   if result.ok else "Unable to reach live stats. Try again shortly.")
+        color = Colors.WARN
+    free_label = ("🔴 **Free queue:** Suspended" if free is True else
+                  "🟢 **Free queue:** Open" if free is False else "⚪ **Free queue:** Unconfirmed")
+    metrics = (f"⭐ **Priority jobs queued:** {count_label(stats, 'priority_queued')}\n"
+               f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}")
+    return card("GarlicSaves - Priority Queue", priority + "\n" + free_label,
+                metrics, message, color=color, links=[Link("Live stats", config.STATUS_URL, "📊")])
 
 
 def payment_card(settings, result=None):
