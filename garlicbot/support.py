@@ -22,8 +22,8 @@ PRIORITY_QUESTION_RE = re.compile(
     re.I,
 )
 PPR_DELAY_RE = re.compile(
-    r"(?=.*\b(?:ppr(?:_derive)?|garlictransfer|garlic transfer|transfer)\b)"
-    r"(?=.*\b(?:delay(?:ed|s)?|stuck|slow|queue(?:d)?|wait(?:ing)?|taking forever|takes forever|not progressing|not working|issue(?:s)?)\b).*",
+    r"(?=.*\b(?:ppr(?:_derive)?)\b)"
+    r"(?=.*\b(?:delay(?:ed|s)?|stuck|slow|queue(?:d)?|wait(?:ing)?|taking forever|takes forever|not progressing)\b).*",
     re.I | re.S,
 )
 HELP_KEYWORDS_RE = re.compile(
