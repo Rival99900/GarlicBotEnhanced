@@ -62,7 +62,10 @@ DEFAULTS = {
     "priority_triggers": [],
     "priority_title": "👑 GarlicSaves Priority",
     "priority_message": "Get access to the Priority queue for faster save processing.",
-    "priority_details": "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**",
+    "priority_details": ("⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**\n\n"
+                         "**$1** · 20 successful API jobs\n"
+                         "**$5** · Unlimited API jobs for 30 days **(Recommended)**\n"
+                         "Rate limits apply."),
     "priority_color": "#D4AF37",
     "priority_button": "Get Priority",
     "priority_url": config.PRIORITY_URL,
@@ -125,6 +128,8 @@ def load():
             if data.get("reopening_message") == ("No ETA yet for the free queue. "
                                                   "You can still process your saves with Priority in the meantime."):
                 data["reopening_message"] = DEFAULTS["reopening_message"]
+            if data.get("priority_details") == "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**":
+                data["priority_details"] = DEFAULTS["priority_details"]
             return {**DEFAULTS, **data}
     except (OSError, ValueError):
         pass
