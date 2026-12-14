@@ -179,3 +179,13 @@ class InformalQueueIntentTests(unittest.TestCase):
         self.assertEqual(autoresponse.match_key("how the hell do i get priority", triggers), "priority")
         self.assertIsNone(autoresponse.match_key("Free can be free queue pls", triggers))
         self.assertIsNone(autoresponse.match_key("rename the free queue please", triggers))
+
+
+class QueueDemandTests(unittest.TestCase):
+    def test_reopening_demands_are_not_support_requests(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("Stop being weird n open free back up before it become a problem",
+                        "open free queue back up", "please open free back up"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+        self.assertEqual(autoresponse.match_key("when will you open free back up?", triggers), "reopening")
