@@ -221,6 +221,9 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         return None
     if re.search(r"\b(?:bring back|open the queue|ban gta saves)\b", normalized) and "?" not in text:
         return None
+    # Speculation and answers in ongoing queue discussions are not support requests.
+    if re.search(r"^\s*(?:idk|i don'?t know|i dunno|not sure|i think|i guess|probably)\b", normalized) and "?" not in text:
+        return None
     # Demands to reopen free access are not availability questions.
     if re.search(r"\b(?:open|reopen|bring)\s+(?:the\s+)?free(?:\s+queue)?\s+(?:back(?:\s+up)?|up|again)\b", normalized):
         if not re.search(r"\b(?:when|why|how long|eta|what time|what date|any update|can you|could you|will you)\b", normalized):
@@ -440,7 +443,7 @@ async def respond(message, text):
 
 
 async def send_once(message, view, kind, settings, now):
-    key = (message.channel.id, kind)
+    key = (message.channel.id, "free_availability" if kind in ("free", "reopening") else kind)
     if now - _card_last.get(key, float("-inf")) < settings["duplicate_cooldown"]:
         return
     _card_last[key] = now
