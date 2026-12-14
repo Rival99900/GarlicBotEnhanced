@@ -189,3 +189,13 @@ class QueueDemandTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIsNone(autoresponse.match_key(message, triggers))
         self.assertEqual(autoresponse.match_key("when will you open free back up?", triggers), "reopening")
+
+
+class QueueDiscussionTests(unittest.TestCase):
+    def test_speculation_is_not_a_queue_request(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("Idk if the free queue is re-opening", "I think the free queue is closed",
+                        "Not sure when the free queue will reopen"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+        self.assertEqual(autoresponse.match_key("someone have a idea when free queue come back pls?", triggers), "reopening")
