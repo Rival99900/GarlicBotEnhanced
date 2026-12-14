@@ -20,7 +20,7 @@ from discord.ext import commands, tasks
 from . import ai, autoresponse, chat, config, moderation, playstation_errors, support, tickets
 from .config import log
 from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
-from .members import has_roles, is_staff
+from .members import has_priority, has_roles, is_staff
 from .status import closed_message, fetch_status, save_closed_message, status_card
 from .ui import Colors, Link, card, reply_card, send_card
 
@@ -272,7 +272,7 @@ async def _canned_answer(message: discord.Message, text: str) -> bool:
     if await autoresponse.respond(message, text):
         return True
     if support.PPR_DELAY_RE.search(text):
-        await reply_card(message, status_card(await fetch_status(), ppr_delay=True))
+        await reply_card(message, status_card(await fetch_status(), ppr_delay=True, show_priority=not has_priority(message.author)))
     elif support.INVALID_API_RE.search(text):
         await reply_card(message, support.invalid_api_card())
     elif support.NETWORK_SETUP_RE.search(text):
@@ -353,10 +353,11 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
         await reply_card(message, support.latest_release_card())
         return True
     if clean.casefold().strip(" ?!.") in ("queue", "status", "queue status", "server status"):
-        await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load())))
+        await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load()), show_priority=not has_priority(message.author)))
         return True
     if support.priority_question(clean):
-        await reply_card(message, support.priority_card())
+        if not has_priority(message.author):
+            await reply_card(message, support.priority_card())
         return True
     code = await _find_error_code(message, clean)
     if code:
