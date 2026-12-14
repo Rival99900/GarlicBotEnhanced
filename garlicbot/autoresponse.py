@@ -220,6 +220,10 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         return None
     if re.search(r"\b(?:bring back|open the queue|ban gta saves)\b", normalized) and "?" not in text:
         return None
+    # Demands to reopen free access are not availability questions.
+    if re.search(r"\b(?:open|reopen|bring)\s+(?:the\s+)?free(?:\s+queue)?\s+(?:back(?:\s+up)?|up|again)\b", normalized):
+        if not re.search(r"\b(?:when|why|how long|eta|what time|what date|any update|can you|could you|will you)\b", normalized):
+            return None
     if payment_limited(text, payment_triggers):
         if re.search(r"\b(?:free|queue|when|eta|working|back)\b", normalized):
             return "payment"
