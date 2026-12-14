@@ -31,11 +31,11 @@ HELP_KEYWORDS_RE = re.compile(
     re.I,
 )
 PRIORITY_ONLY_RE = re.compile(
-    r"^(?:(?:hey|yo|bro|pls|please)\s+)*"
+    r"^(?:(?:hey|yo|bro|pls|plz|please)\s+)*"
     r"(?:(?:what(?:'s|s|\s+is)|explain|tell\s+me\s+about|info(?:\s+(?:on|about))?|"
     r"how\s+(?:do|can)\s+i\s+(?:get|buy)|where\s+(?:do|can)\s+i\s+(?:get|buy)|link\s+(?:for|to))\s+)?"
     r"(?:the\s+)?(?:garlic\s*saves\s+|garlic\s+)?prio(?:rity|rty)?(?:\s+queue)?"
-    r"(?:\s+(?:link|plan|plans|info))?\s*[?!.]*$",
+    r"(?:\s+(?:link|plan|plans|info))?(?:\s+(?:pls|plz|please))?\s*[?!.]*$",
     re.I,
 )
 INVALID_API_RE = re.compile(r"\binvalid\s+api\b", re.I)
