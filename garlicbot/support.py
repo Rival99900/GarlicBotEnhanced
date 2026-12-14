@@ -92,7 +92,7 @@ def priority_role_card(already_assigned=False):
         "1. Go to **Account** on GarlicSaves.\n"
         "2. Select **Link Discord** and link your Discord account.\n"
         "3. Your Priority role should appear if you have active Priority.",
-        color=Colors.INFO, links=[Link("Account", "https://garlicsaves.com/account")],
+        color=Colors.INFO, links=[Link("Account", "https://garlicsaves.com/account#:~:text=Discord")],
     )
 
 
