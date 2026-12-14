@@ -203,6 +203,21 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             await garlicbot.on_message(message)
         return message
 
+    async def test_priority_member_does_not_get_automatic_purchase_card(self):
+        message = fake_message("how do i get priority?", user=self.user)
+        message.author.roles = [SimpleNamespace(id=1577883808445894696)]
+        self.assertTrue(await autoresponse.respond(message, message.content))
+        message.reply.assert_not_awaited()
+
+    async def test_priority_member_gets_status_without_purchase_button(self):
+        message = fake_message("is garlicsaves down?", user=self.user)
+        message.author.roles = [SimpleNamespace(id=1577883808445894696)]
+        self.assertTrue(await autoresponse.respond(message, message.content))
+        view = sent_view(message.reply)
+        self.assertIn("Free queue", view_text(view))
+        self.assertNotIn("Priority is typically faster", view_text(view))
+        self.assertEqual(len(view_links(view)), 1)
+
     async def test_queue_mention_and_duplicate_message(self):
         message = await self.ask("<@222> queue", mention=True)
         self.assertIn("Free queue", view_text(sent_view(message.reply)))
