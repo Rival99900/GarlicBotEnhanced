@@ -236,7 +236,7 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         normalized = re.sub(r"\b(?:que|queu)\b", "queue", normalized)
         normalized = re.sub(r"\bpriority q\b", "priority queue", normalized)
         normalized = re.sub(r"\bhow (?:tf|the hell|the fuck)\b", "how", normalized)
-        normalized = re.sub(r"\b(?:priorty|prioriy|prior)\b", "priority", normalized)
+        normalized = re.sub(r"\b(?:priorty|prioriy|prior|prio)\b", "priority", normalized)
         normalized = re.sub(r"\bgarlicsave\b", "garlicsaves", normalized)
         normalized = re.sub(r"\btmr\b", "tomorrow", normalized)
         purchase_question = re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
@@ -251,6 +251,13 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
                 and re.search(r"\b(?:buy|get|pay|purchase|link|url)\b", normalized)
                 and not re.search(r"\b(?:mail|shipping|delivery)\b", normalized)):
             return "priority"
+        if "?" not in text and re.search(r"^\s*(?:it|that)\s+(?:won't|wont|will not|will never)\b", normalized):
+            return None
+        if (re.search(r"^\s*(?:is|will|does|can)\b", normalized)
+                and re.search(r"\bfree(?: queue)?\b", normalized)
+                and re.search(r"\b(?:reopen(?:ing|ed|s)?|re open(?:ing)?|open(?:ing)?|com(?:e|ing) back)\b", normalized)
+                and re.search(r"\b(?:today|tomorrow|tonight|soon|this week)\b", normalized)):
+            return "reopening"
         if re.search(r"\b(?:been encrypting|been decrypting|been resigning)\b", normalized) and re.search(
                 r"\b(?:what's going on|whats going on|why|stuck|minutes|mins)\b", normalized):
             return "service"
