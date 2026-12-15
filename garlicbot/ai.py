@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import tempfile
 import time
 from collections import Counter
 
@@ -61,7 +62,7 @@ async def gemini_call(prompt, system_prompt=None, model=GEMINI_MODEL):
             log.warning("gemini empty response")
             return None
         parts = candidates[0].get("content", {}).get("parts", [])
-        return "".join(part.get("text", "") for part in parts).strip() or None
+        return "".join(part.get("text", "") for part in parts if not part.get("thought")).strip() or None
     except asyncio.TimeoutError:
         log.warning("gemini timeout")
         return None
@@ -142,7 +143,7 @@ async def kimi_cli_call(prompt, system_prompt=None):
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd="/tmp",
+            cwd=tempfile.gettempdir(),
         )
         out, err = await asyncio.wait_for(proc.communicate(), timeout=120)
         if proc.returncode != 0:
