@@ -17,7 +17,7 @@ from .config import log
 from .members import has_priority, is_staff
 from .prompts import HISTORY_PROMPT, MODLOG_PROMPT, REACT_PROMPT
 from .support import HELP_KEYWORDS_RE
-from .ui import Colors, card, message_text, reply_card
+from .ui import Colors, card, message_text, reply_card, send_card
 
 SUMMARY_RE = re.compile(r"\b(summar|recap|report|issues?\s+reported|what.+reported|digest)\b", re.I)
 LEAKED_MARKUP_RE = re.compile(r"</?(?:result|antml:[a-z_]+|function_calls?|invoke)[^>]*>")
@@ -96,9 +96,9 @@ async def _history(message: discord.Message, text: str, bot_user, is_modlog: boo
         async for msg in message.channel.history(limit=15 if is_modlog else 100, before=message):
             if is_modlog and (msg.embeds or msg.components):
                 lines.append(message_text(msg).replace("\n", " | ")[:600])
-            elif msg.content:
+            elif msg.content or (msg.author.id == bot_user.id and (msg.embeds or msg.components)):
                 author = "garlicbot" if msg.author.id == bot_user.id else f"{msg.author.display_name} (<@{msg.author.id}>)"
-                lines.append(f"{author}: {msg.content[:200]}")
+                lines.append(f"{author}: {message_text(msg)[:600]}")
     except discord.HTTPException as exc:
         log.info("  could not read history of #%s: %s", message.channel.name, exc)
 
@@ -143,9 +143,27 @@ def claim_ai_message(bot_id: int, message_id: int) -> bool:
         return False
 
 
+async def already_replied(message, bot_user) -> bool:
+    """Best-effort protection against replies from an older deployment."""
+    try:
+        async for recent in message.channel.history(limit=100, after=message, oldest_first=False):
+            ref = getattr(recent, "reference", None)
+            if recent.author.id == bot_user.id and getattr(ref, "message_id", None) == message.id:
+                return True
+    except discord.HTTPException:
+        pass
+    return False
+
+
+def answer_card(answer):
+    return card("GarlicBot", discord.utils.escape_mentions(answer), color=Colors.INFO)
+
+
 async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool = False) -> None:
     if not claim_ai_message(bot_user.id, message.id):
         log.info("Skipping duplicate or unclaimed AI message %s", message.id)
+        return
+    if await already_replied(message, bot_user):
         return
     lines = await _history(message, text, bot_user, is_modlog)
     context = ""
@@ -177,27 +195,23 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
         answer = LEAKED_MARKUP_RE.sub("", answer or "").strip()
         if not answer:
             log.warning("No usable AI answer for message %s", message.id)
-            # Avoid a noisy failure card if another instance already replied.
-            try:
-                async for recent in message.channel.history(limit=50, after=message):
-                    ref = getattr(recent, "reference", None)
-                    if recent.author.id == bot_user.id and getattr(ref, "message_id", None) == message.id:
-                        return
-            except discord.HTTPException:
-                pass
-            await reply_card(message, no_answer_card())
+            # No intermediate failure is published. All providers have finished.
+            if not await already_replied(message, bot_user):
+                await reply_card(message, no_answer_card())
+            return
+        if await already_replied(message, bot_user):
             return
         destination = target or message.channel
-        chunks = list(message_chunks(answer))
+        chunks = list(message_chunks(answer, limit=3800))
         if outbound:
             for chunk in chunks:
-                await destination.send(chunk)
+                await send_card(destination, answer_card(chunk))
             if target and target.id != message.channel.id:
-                await message.reply(f"Sent in {target.mention}", mention_author=False)
+                await reply_card(message, card("Message sent", f"Sent in {target.mention}", color=Colors.INFO))
         elif chunks:
-            await message.reply(chunks[0])
+            await reply_card(message, answer_card(chunks[0]))
             for chunk in chunks[1:]:
-                await message.channel.send(chunk)
+                await send_card(message.channel, answer_card(chunk))
         log.info("  chat reply in #%s to %s (dest=#%s)", message.channel.name,
                  message.author.display_name, destination.name)
     except discord.HTTPException as exc:
