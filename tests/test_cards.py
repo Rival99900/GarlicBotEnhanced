@@ -418,7 +418,24 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             await chat.reply(message, "hi", bot_user())
             await chat.reply(message, "hi", bot_user())
         provider.assert_awaited_once()
-        message.reply.assert_awaited_once_with("Hello")
+        self.assertEqual(message.reply.await_count, 1)
+        self.assertIn("Hello", view_text(sent_view(message.reply)))
+
+    async def test_existing_reply_prevents_duplicate_publication(self):
+        message = fake_message("hi", user=bot_user())
+        with patch.object(chat, "already_replied", AsyncMock(side_effect=[False, True])), \
+                patch("garlicbot.ai.claude_call", AsyncMock(return_value="Hello")), \
+                patch("garlicbot.knowledge.knowledge", lambda: ""):
+            await chat.reply(message, "hi", bot_user())
+        message.reply.assert_not_awaited()
+
+    async def test_existing_reply_prevents_failure_card(self):
+        message = fake_message("hi", user=bot_user())
+        with patch.object(chat, "already_replied", AsyncMock(side_effect=[False, True])), \
+                patch("garlicbot.ai.claude_call", AsyncMock(return_value=None)), \
+                patch("garlicbot.knowledge.knowledge", lambda: ""):
+            await chat.reply(message, "hi", bot_user())
+        message.reply.assert_not_awaited()
 
     async def test_no_ai_answer_gets_a_card(self):
         message = fake_message("help me", user=bot_user())
@@ -428,12 +445,14 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             await chat.reply(message, "help me", bot_user())
         self.assertIn("Support temporarily unavailable", view_text(sent_view(message.reply)))
 
-    async def test_answer_is_plain_text_without_leaked_markup(self):
+    async def test_answer_is_card_without_leaked_markup(self):
         message = fake_message("hi", user=bot_user())
         with patch("garlicbot.ai.claude_call", AsyncMock(return_value="<result>Use the installer.</result>")), \
                 patch("garlicbot.knowledge.knowledge", lambda: ""):
             await chat.reply(message, "hi", bot_user())
-        message.reply.assert_awaited_once_with("Use the installer.")
+        self.assertEqual(message.reply.await_count, 1)
+        self.assertIn("Use the installer.", view_text(sent_view(message.reply)))
+        self.assertNotIn("<result>", view_text(sent_view(message.reply)))
 
     def test_chunks(self):
         chunks = list(chat.message_chunks("word " * 1000, limit=100))
