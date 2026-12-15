@@ -1,5 +1,8 @@
 """Components V2 cards and the canned answers."""
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -167,11 +170,13 @@ class PlayStationErrorTests(unittest.TestCase):
 class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.user = bot_user()
+        self.message_id = 1000
         for target, name, value in (
             (garlicbot.tickets, "close_from_message", AsyncMock(return_value=False)),
             (garlicbot.tickets, "follow_ticket", AsyncMock(return_value=False)),
             (garlicbot.tickets, "open_ticket", AsyncMock(return_value=False)),
             (garlicbot, "_mention_cooldowns", {}),
+            (garlicbot, "_answered_mentions", {}),
             (garlicbot, "fetch_status", AsyncMock(return_value=StatusResult(True, 0.2, 200, ONLINE))),
             (autoresponse, "fetch_status", AsyncMock(return_value=StatusResult(True, 0.2, 200, dict(ONLINE, free_queue_closed=False)))),
             (autoresponse, "load", lambda: dict(autoresponse.DEFAULTS, channel_cooldown=0, status_cache_seconds=0)),
@@ -192,15 +197,88 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
 
     async def ask(self, text, mention=False):
         message = fake_message(text, user=self.user, mention=mention)
+        self.message_id += 1
+        message.id = self.message_id
         with patch("garlicbot.moderation.check", AsyncMock(return_value={"flag": False})):
             await garlicbot.on_message(message)
         return message
+
+    def test_ppr_delay_requires_ppr_context(self):
+        for text in ('do i "start transfer" after SG says "PS5 connected. Keep this page open"? or wait longer',
+                     "GarlicTransfer is not working", "transfer stuck at 50%"):
+            with self.subTest(text=text):
+                self.assertIsNone(support.PPR_DELAY_RE.search(text))
+        self.assertIsNotNone(support.PPR_DELAY_RE.search("my ppr is stuck in the queue"))
+        self.assertIsNotNone(support.PPR_DELAY_RE.search("ppr_derive taking forever"))
+
+    async def test_save_garage_final_step_error_report_uses_lookup(self):
+        text = "im getting the error code CE-112069-9 for me not being able to transfer data from save garage to my ps5 on the final step"
+        view = playstation_errors.error_card("CE-112069-9", [], "garlicsaves")
+        with patch.object(playstation_errors, "error_reply", AsyncMock(return_value=view)) as lookup:
+            message = await self.ask(text)
+            lookup.assert_awaited_once_with("CE-112069-9")
+            self.assertIn("CE-112069-9", view_text(sent_view(message.reply)))
+            chat.reply.assert_not_awaited()
+
+    async def test_unmentioned_error_help_uses_lookup(self):
+        view = playstation_errors.error_card("CE-112069-9", [], "garlicsaves")
+        with patch.object(playstation_errors, "error_reply", AsyncMock(return_value=view)) as lookup:
+            message = await self.ask("how i fix CE-112069-9")
+            lookup.assert_awaited_once_with("CE-112069-9")
+            self.assertIn("CE-112069-9", view_text(sent_view(message.reply)))
+            chat.reply.assert_not_awaited()
+
+    async def test_priority_role_question_gets_linking_help(self):
+        for text in ("how do i get prio role ?", "how to get priority role", "priority role"):
+            with self.subTest(text=text):
+                message = await self.ask(text)
+                result = view_text(sent_view(message.reply))
+                self.assertIn("Link Discord", result)
+                self.assertNotIn("Get Priority", result)
+        self.assertFalse(support.priority_role_question("i already have priority role"))
+        chat.reply.assert_not_awaited()
+
+    async def test_priority_member_does_not_get_automatic_purchase_card(self):
+        message = fake_message("how do i get priority?", user=self.user)
+        message.author.roles = [SimpleNamespace(id=1577883808445894696)]
+        self.assertTrue(await autoresponse.respond(message, message.content))
+        message.reply.assert_not_awaited()
+
+    async def test_priority_member_gets_status_without_purchase_button(self):
+        message = fake_message("is garlicsaves down?", user=self.user)
+        message.author.roles = [SimpleNamespace(id=1577883808445894696)]
+        self.assertTrue(await autoresponse.respond(message, message.content))
+        view = sent_view(message.reply)
+        self.assertIn("Free queue", view_text(view))
+        self.assertNotIn("Priority is typically faster", view_text(view))
+        self.assertEqual(len(view_links(view)), 1)
+
+    async def test_queue_mention_and_duplicate_message(self):
+        message = await self.ask("<@222> queue", mention=True)
+        self.assertIn("Free queue", view_text(sent_view(message.reply)))
+        garlicbot._mention_cooldowns.clear()
+        await garlicbot._answer_mention(message, message.content)
+        self.assertEqual(message.reply.await_count, 1)
+        chat.reply.assert_not_awaited()
+
+    async def test_informal_priority_link_requests_get_card(self):
+        for text, mention in (("prio link plz", False), ("<@222> prio link plz", True),
+                              ("priority link please", False), ("link for priority pls", False)):
+            with self.subTest(text=text):
+                garlicbot._mention_cooldowns.clear()
+                autoresponse._last.clear()
+                autoresponse._card_last.clear()
+                message = await self.ask(text, mention=mention)
+                self.assertIn("👑 GarlicSaves Priority", view_text(sent_view(message.reply)))
+        chat.reply.assert_not_awaited()
 
     async def test_priority_questions_to_the_bot_get_the_priority_card(self):
         for text in ("<@222> priority", "<@222> priority queue", "<@222> what is priority",
                      "<@222> what's the priority queue?", "<@222> how do i get priority", "<@222> prio?"):
             with self.subTest(text=text):
                 garlicbot._mention_cooldowns.clear()
+                autoresponse._last.clear()
+                autoresponse._card_last.clear()
                 message = await self.ask(text, mention=True)
                 self.assertIn("👑 GarlicSaves Priority", view_text(sent_view(message.reply)))
         chat.reply.assert_not_awaited()
@@ -318,20 +396,63 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        claims = patch.dict(os.environ, {
+            "GARLICBOT_AI_CLAIMS_FILE": str(Path(directory.name) / "claims.sqlite3"),
+        })
+        claims.start()
+        self.addCleanup(claims.stop)
+
+    def test_duplicate_claims(self):
+        self.assertTrue(chat.claim_ai_message(222, 999))
+        self.assertFalse(chat.claim_ai_message(222, 999))
+        self.assertTrue(chat.claim_ai_message(222, 1000))
+        self.assertTrue(chat.claim_ai_message(223, 999))
+
+    async def test_duplicate_reply_is_suppressed(self):
+        message = fake_message("hi", user=bot_user())
+        with patch("garlicbot.ai.claude_call", AsyncMock(return_value="Hello")) as provider, \
+                patch("garlicbot.knowledge.knowledge", lambda: ""):
+            await chat.reply(message, "hi", bot_user())
+            await chat.reply(message, "hi", bot_user())
+        provider.assert_awaited_once()
+        self.assertEqual(message.reply.await_count, 1)
+        self.assertIn("Hello", view_text(sent_view(message.reply)))
+
+    async def test_existing_reply_prevents_duplicate_publication(self):
+        message = fake_message("hi", user=bot_user())
+        with patch.object(chat, "already_replied", AsyncMock(side_effect=[False, True])), \
+                patch("garlicbot.ai.claude_call", AsyncMock(return_value="Hello")), \
+                patch("garlicbot.knowledge.knowledge", lambda: ""):
+            await chat.reply(message, "hi", bot_user())
+        message.reply.assert_not_awaited()
+
+    async def test_existing_reply_prevents_failure_card(self):
+        message = fake_message("hi", user=bot_user())
+        with patch.object(chat, "already_replied", AsyncMock(side_effect=[False, True])), \
+                patch("garlicbot.ai.claude_call", AsyncMock(return_value=None)), \
+                patch("garlicbot.knowledge.knowledge", lambda: ""):
+            await chat.reply(message, "hi", bot_user())
+        message.reply.assert_not_awaited()
+
     async def test_no_ai_answer_gets_a_card(self):
         message = fake_message("help me", user=bot_user())
         with patch("garlicbot.ai.claude_call", AsyncMock(return_value=None)), \
                 patch("garlicbot.knowledge.knowledge", lambda: ""), \
                 patch("garlicbot.knowledge.source_context", lambda: ""):
             await chat.reply(message, "help me", bot_user())
-        self.assertIn("can't answer right now", view_text(sent_view(message.reply)))
+        self.assertIn("Support temporarily unavailable", view_text(sent_view(message.reply)))
 
-    async def test_answer_is_plain_text_without_leaked_markup(self):
+    async def test_answer_is_card_without_leaked_markup(self):
         message = fake_message("hi", user=bot_user())
         with patch("garlicbot.ai.claude_call", AsyncMock(return_value="<result>Use the installer.</result>")), \
                 patch("garlicbot.knowledge.knowledge", lambda: ""):
             await chat.reply(message, "hi", bot_user())
-        message.reply.assert_awaited_once_with("Use the installer.")
+        self.assertEqual(message.reply.await_count, 1)
+        self.assertIn("Use the installer.", view_text(sent_view(message.reply)))
+        self.assertNotIn("<result>", view_text(sent_view(message.reply)))
 
     def test_chunks(self):
         chunks = list(chat.message_chunks("word " * 1000, limit=100))

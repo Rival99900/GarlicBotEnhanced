@@ -130,3 +130,80 @@ class EditorAccessTests(unittest.TestCase):
                     autoresponse.edit_setting("editor_ids", str(editor))
                 with self.assertRaises(ValueError):
                     autoresponse.reset_setting("editor_ids")
+
+
+class PaymentIntentTests(unittest.TestCase):
+    def test_payment_questions(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("How to upgrade to 5$", "How do I upgrade to $5?",
+                        "Where do I pay the 5 dollars?", "How do I get the paid queue?",
+                        "How to buy fast access?", "How do I skip the free queue?",
+                        "Where can I buy the $5 upgrade?"):
+            with self.subTest(message=message):
+                self.assertEqual(autoresponse.match_key(message, triggers), "priority")
+        for message in ("I cant buy because from another country, and free dont work When start working???",
+                        "I can't afford Priority, when will free reopen?",
+                        "Payment was declined, when is free back?"):
+            with self.subTest(message=message):
+                self.assertEqual(autoresponse.match_key(message, triggers), "payment")
+        for message in ("Bro's doing allat for $5", "I can't buy Priority", "I paid $5"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+
+
+class FreeQueueConversationTests(unittest.TestCase):
+    def test_casual_queue_statements(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("Free queue is basically a food bank in Africa",
+                        "Free queue is like a lottery",
+                        "I love the free queue",
+                        "Everyone keeps talking about the free queue",
+                        "The free queue is a joke",
+                        "Free queue makes me laugh"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+
+    def test_real_queue_requests(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("free", "free queue", "is free up", "is the free queue open",
+                        "when will free come back", "free queue not working",
+                        "can i decrypt for free", "any eta for the free queue"):
+            with self.subTest(message=message):
+                self.assertIsNotNone(autoresponse.match_key(message, triggers))
+
+
+class InformalQueueIntentTests(unittest.TestCase):
+    def test_informal_purchase_and_naming_chat(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        self.assertEqual(autoresponse.match_key("how tf i get priority q", triggers), "priority")
+        self.assertEqual(autoresponse.match_key("how the hell do i get priority", triggers), "priority")
+        self.assertIsNone(autoresponse.match_key("Free can be free queue pls", triggers))
+        self.assertIsNone(autoresponse.match_key("rename the free queue please", triggers))
+
+
+class QueueDemandTests(unittest.TestCase):
+    def test_reopening_demands_are_not_support_requests(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("Stop being weird n open free back up before it become a problem",
+                        "open free queue back up", "please open free back up"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+        self.assertEqual(autoresponse.match_key("when will you open free back up?", triggers), "reopening")
+
+
+class QueueDiscussionTests(unittest.TestCase):
+    def test_speculation_is_not_a_queue_request(self):
+        triggers = autoresponse.DEFAULTS["triggers"]
+        for message in ("Idk if the free queue is re-opening", "I think the free queue is closed",
+                        "Not sure when the free queue will reopen"):
+            with self.subTest(message=message):
+                self.assertIsNone(autoresponse.match_key(message, triggers))
+        self.assertEqual(autoresponse.match_key("someone have a idea when free queue come back pls?", triggers), "reopening")
+
+
+class PriorityAvailabilityTests(unittest.TestCase):
+    def test_priority_status_questions(self):
+        for message in ("is priority queue also suspended", "is prio down?", "is priority still available?"):
+            with self.subTest(message=message):
+                self.assertEqual(autoresponse.match_key(message, autoresponse.DEFAULTS["triggers"]), "priority_status")
+        self.assertEqual(autoresponse.match_key("how do i get priority?", autoresponse.DEFAULTS["triggers"]), "priority")

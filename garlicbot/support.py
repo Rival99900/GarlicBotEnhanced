@@ -22,8 +22,8 @@ PRIORITY_QUESTION_RE = re.compile(
     re.I,
 )
 PPR_DELAY_RE = re.compile(
-    r"(?=.*\b(?:ppr(?:_derive)?|garlictransfer|garlic transfer|transfer)\b)"
-    r"(?=.*\b(?:delay(?:ed|s)?|stuck|slow|queue(?:d)?|wait(?:ing)?|taking forever|takes forever|not progressing|not working|issue(?:s)?)\b).*",
+    r"(?=.*\b(?:ppr(?:_derive)?)\b)"
+    r"(?=.*\b(?:delay(?:ed|s)?|stuck|slow|queue(?:d)?|wait(?:ing)?|taking forever|takes forever|not progressing)\b).*",
     re.I | re.S,
 )
 HELP_KEYWORDS_RE = re.compile(
@@ -31,11 +31,11 @@ HELP_KEYWORDS_RE = re.compile(
     re.I,
 )
 PRIORITY_ONLY_RE = re.compile(
-    r"^(?:(?:hey|yo|bro|pls|please)\s+)*"
+    r"^(?:(?:hey|yo|bro|pls|plz|please)\s+)*"
     r"(?:(?:what(?:'s|s|\s+is)|explain|tell\s+me\s+about|info(?:\s+(?:on|about))?|"
     r"how\s+(?:do|can)\s+i\s+(?:get|buy)|where\s+(?:do|can)\s+i\s+(?:get|buy)|link\s+(?:for|to))\s+)?"
     r"(?:the\s+)?(?:garlic\s*saves\s+|garlic\s+)?prio(?:rity|rty)?(?:\s+queue)?"
-    r"(?:\s+(?:link|plan|plans|info))?\s*[?!.]*$",
+    r"(?:\s+(?:link|plan|plans|info))?(?:\s+(?:pls|plz|please))?\s*[?!.]*$",
     re.I,
 )
 INVALID_API_RE = re.compile(r"\binvalid\s+api\b", re.I)
@@ -74,6 +74,26 @@ def without_mentions(text: str) -> str:
 def priority_question(text: str) -> bool:
     """A short message that only asks about Priority ("priority", "what is priority queue?")."""
     return bool(PRIORITY_ONLY_RE.match(without_mentions(text)))
+
+
+def priority_role_question(text: str) -> bool:
+    value = without_mentions(text).strip()
+    return bool(re.fullmatch(
+        r"(?:(?:hey|yo|please|pls)\s+)*(?:(?:how (?:do |can )?i (?:get|claim|receive)|"
+        r"how to (?:get|claim|receive)|where (?:do|can) i (?:get|claim)|"
+        r"why (?:don't|dont|can't|cant) i have|missing)\s+(?:my |the )?)?"
+        r"(?:priority|prio) (?:discord )?role[?!.\s]*", value, re.I))
+
+
+def priority_role_card(already_assigned=False):
+    return card(
+        "⭐ Priority Discord Role",
+        "Your Priority role is already assigned." if already_assigned else
+        "1. Go to **Account** on GarlicSaves.\n"
+        "2. Select **Link Discord** and link your Discord account.\n"
+        "3. Your Priority role should appear if you have active Priority.",
+        color=Colors.INFO, links=[Link("Account", "https://garlicsaves.com/account#:~:text=Discord")],
+    )
 
 
 def latest_release_requested(text: str) -> bool:

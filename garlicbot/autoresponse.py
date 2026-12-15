@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 
 from . import config
+from .members import has_priority
 from .status import fetch_status, status_card
 from .ui import Colors, Link, card, reply_card
 
@@ -46,6 +47,12 @@ DEFAULTS = {
     "reopening_title": "GarlicSaves - Free Queue",
     "reopening_message": "You can still process your saves with Priority.",
     "reopening_eta": "No ETA yet",
+    "payment_title": "GarlicSaves - Free Queue",
+    "payment_message": "There is currently no confirmed reopening date for the free queue.",
+    "payment_color": "#5865F2",
+    "payment_button": "Live stats",
+    "payment_url": config.STATUS_URL,
+    "payment_triggers": ["not available in my country", "payment was declined", "payment declined", "payment method not supported", "unsupported payment method", "cannot afford priority", "can't afford priority"],
     "notice_stats_button": "Live stats",
     "notice_stats_url": config.STATUS_URL,
     "reopening_color": "#5865F2",
@@ -55,7 +62,15 @@ DEFAULTS = {
     "priority_triggers": [],
     "priority_title": "👑 GarlicSaves Priority",
     "priority_message": "Get access to the Priority queue for faster save processing.",
-    "priority_details": "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**",
+    "priority_details": ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "❤️ **Support GarlicSaves**\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
     "priority_color": "#D4AF37",
     "priority_button": "Get Priority",
     "priority_url": config.PRIORITY_URL,
@@ -118,6 +133,73 @@ def load():
             if data.get("reopening_message") == ("No ETA yet for the free queue. "
                                                   "You can still process your saves with Priority in the meantime."):
                 data["reopening_message"] = DEFAULTS["reopening_message"]
+            if data.get("priority_details") in (
+                    ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n"
+                         "❤️ **Support GarlicSaves**\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
+                    ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "❤️ **Support GarlicSaves**\n\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
+                    ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "🎮 **Supported features**\n"
+                         "✓ PS4 & PS5 save processing\n"
+                         "✓ Encrypt, decrypt, resign & re-region\n\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
+                    ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "🎮 **Supported features**\n"
+                         "✓ PS4 & PS5 save processing\n"
+                         "✓ Encrypt, decrypt, resign & re-region\n"
+                         "✓ PPR for supported transfers\n"
+                         "✓ Create saves from supported raw files\n\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
+                    ("**$1 · Single use**\n"
+                         "• 20 successful API jobs, including PPR\n"
+                         "• Failed jobs do not consume your allowance\n\n"
+                         "**$5 · 30 days (Recommended)**\n"
+                         "• Unlimited successful API jobs\n"
+                         "• 2 active save jobs at a time\n\n"
+                         "**What you can do**\n"
+                         "• PS4 and PS5 save processing\n"
+                         "• Encrypt, decrypt, resign and re-region saves\n"
+                         "• PPR requests for supported transfers\n"
+                         "• Create saves from supported raw files\n\n"
+                         "15 API jobs/minute, including PPR. Jobs are API operations, not save counts. "
+                         "Priority does not fix client, network or save errors."),
+                    "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**",
+                    "⚡ **Faster queue access**\n⭐ **Dedicated Priority queue**\n❤️ **Support GarlicSaves**\n\n"
+                    "**$1** · 20 successful API jobs\n"
+                    "**$5** · Unlimited API jobs for 30 days **(Recommended)**\nRate limits apply.",
+                    "**$1 · Single use**\nUp to 20 successful API jobs, including PPR. Non-refundable.\n\n"
+                    "**$5 · Unlimited for 30 days (Recommended)**\nSubscription or one-time purchase.\n\n"
+                    "• 15 API jobs per minute, including PPR\n"
+                    "• Jobs are API operations, not individual saves\n"
+                    "• Does not fix network, console or save errors",
+            ):
+                data["priority_details"] = DEFAULTS["priority_details"]
             return {**DEFAULTS, **data}
     except (OSError, ValueError):
         pass
@@ -181,7 +263,31 @@ def normalize(text):
     return " ".join(re.findall(r"[\w']+", text.casefold().replace("’", "'")))
 
 
-def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=()):
+def payment_limited(text, phrases=None):
+    value = normalize(text)
+    phrases = DEFAULTS["payment_triggers"] if phrases is None else phrases
+    return (any(normalize(p) and (" " + normalize(p) + " ") in (" " + value + " ") for p in phrases)
+            or bool(re.search(r"\b(?:can'?t|cannot|cant|unable to|don'?t have|do not have)\s+(?:buy|pay|afford|purchase|upgrade|a supported payment method)\b", value)
+                    and re.search(r"\b(?:priority|free|queue|country|payment|garlicsaves|garlic|card)\b", value)))
+
+
+def free_help_requested(value, text):
+    """Require a request or a concise availability report, not just queue words."""
+    value = value.strip()
+    if re.search(r"\b(?:basically|reminds me of|is like|looks like|feels like|compared to|just a joke|free can be|rename|name it|call it)\b", value):
+        return False
+    if re.fullmatch(r"free(?: queue| processing| decrypt| alternative)?", value):
+        return True
+    if re.search(r"\b(?:when|eta|how long|what date|what time|any update)\b", value):
+        return True
+    if re.search(r"^(?:(?:hey|bro|yo|please|guys)\s+)*(?:is|are|can|could|does|do|how|where|why|will|would|any|what)\b", value):
+        return True
+    if re.search(r"\bfree(?: queue| processing)?\s+(?:(?:is|still|is still)\s+)?(?:down|offline|closed|suspended|unavailable|not working|isn't working|doesn't work|dont work|don't work)\b", value):
+        return True
+    return "?" in text and bool(re.search(r"\b(?:available|open|back|working|decrypt|process|access|queue)\b", value))
+
+
+def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=(), payment_triggers=None):
     normalized = " " + normalize(text) + " "
     # Refund and billing discussions need staff assistance, not sales cards.
     if re.search(r"\b(?:refund\w*|chargeback\w*|pirate a paid service|paid cooldown|paid coldown)\b", normalized):
@@ -190,16 +296,49 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         return None
     if re.search(r"\b(?:bring back|open the queue|ban gta saves)\b", normalized) and "?" not in text:
         return None
+    # Speculation and answers in ongoing queue discussions are not support requests.
+    if re.search(r"^\s*(?:idk|i don'?t know|i dunno|not sure|i think|i guess|probably)\b", normalized) and "?" not in text:
+        return None
+    # Demands to reopen free access are not availability questions.
+    if re.search(r"\b(?:open|reopen|bring)\s+(?:the\s+)?free(?:\s+queue)?\s+(?:back(?:\s+up)?|up|again)\b", normalized):
+        if not re.search(r"\b(?:when|why|how long|eta|what time|what date|any update|can you|could you|will you)\b", normalized):
+            return None
+    if payment_limited(text, payment_triggers):
+        if re.search(r"\b(?:free|queue|when|eta|working|back)\b", normalized):
+            return "payment"
+        return None
     if context_matching:
         normalized = re.sub(r"\b(?:que|queu)\b", "queue", normalized)
-        normalized = re.sub(r"\b(?:priorty|prioriy|prior)\b", "priority", normalized)
+        normalized = re.sub(r"\bpriority q\b", "priority queue", normalized)
+        normalized = re.sub(r"\bhow (?:tf|the hell|the fuck)\b", "how", normalized)
+        normalized = re.sub(r"\b(?:priorty|prioriy|prior|prio)\b", "priority", normalized)
         normalized = re.sub(r"\bgarlicsave\b", "garlicsaves", normalized)
         normalized = re.sub(r"\btmr\b", "tomorrow", normalized)
+        if (re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:is|are|does|can|will)\b", normalized)
+                and re.search(r"\bpriority(?: queue)?\b", normalized)
+                and re.search(r"\b(?:suspended|closed|down|offline|available|working|open|disabled|unavailable|still work)\b", normalized)):
+            return "priority_status"
+        if re.fullmatch(r"\s*(?:(?:hey|yo|bro|pls|plz|please)\s+)*(?:priority(?: queue)? (?:link|url)|(?:link|url) (?:for |to )?priority(?: queue)?)(?:\s+(?:pls|plz|please))?\s*", normalized):
+            return "priority"
+        purchase_question = re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
+        if purchase_question and (
+                re.search(r"\b(?:upgrade|buy|pay|purchase|get)\b", normalized)
+                and (re.search(r"(?:\$\s*5\b|\b5\s*\$|\b5\s+dollars?\b)", text, re.I)
+                     or re.search(r"\b(?:paid queue|fast access|paid access)\b", normalized))
+                or re.search(r"\bskip (?:the )?free queue\b", normalized)):
+            return "priority"
         if (re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
                 and re.search(r"\b(?:priority|queue bypass)\b", normalized)
                 and re.search(r"\b(?:buy|get|pay|purchase|link|url)\b", normalized)
                 and not re.search(r"\b(?:mail|shipping|delivery)\b", normalized)):
             return "priority"
+        if "?" not in text and re.search(r"^\s*(?:it|that)\s+(?:won't|wont|will not|will never)\b", normalized):
+            return None
+        if (re.search(r"^\s*(?:is|will|does|can)\b", normalized)
+                and re.search(r"\bfree(?: queue)?\b", normalized)
+                and re.search(r"\b(?:reopen(?:ing|ed|s)?|re open(?:ing)?|open(?:ing)?|com(?:e|ing) back)\b", normalized)
+                and re.search(r"\b(?:today|tomorrow|tonight|soon|this week)\b", normalized)):
+            return "reopening"
         if re.search(r"\b(?:been encrypting|been decrypting|been resigning)\b", normalized) and re.search(
                 r"\b(?:what's going on|whats going on|why|stuck|minutes|mins)\b", normalized):
             return "service"
@@ -234,7 +373,7 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
         if re.search(r"\b(?:garlic|garlicsaves|garlic saves)\b", normalized) and re.search(
                 r"\b(?:down|downed|offline|not working|isn't working|back up|unavailable)\b", normalized):
             return "service"
-        if re.search(r"\bfree\b", normalized) and re.search(
+        if free_help_requested(normalized, text) and re.search(r"\bfree\b", normalized) and re.search(
                 r"\b(?:queue|processing|decrypt|decrypting|back up|back|available|working again|"
                 r"open again|reopen|closed|suspended|alternative|up)\b", normalized):
             # Avoid unrelated free products, giveaways and other casual conversation.
@@ -246,6 +385,8 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
     for trigger in triggers:
         phrase = normalize(trigger)
         if phrase and (" " + phrase + " ") in normalized:
+            if phrase in DEFAULTS["triggers"] and "free" in phrase.split() and not free_help_requested(normalized, text):
+                continue
             return "phrase:" + phrase
     return None
 
@@ -282,6 +423,47 @@ def reopening_card(settings):
     return card(linked_title(settings["reopening_title"], settings["reopening_url"]), summary,
                 settings["reopening_message"], color=int(settings["reopening_color"][1:], 16),
                 links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡")])
+
+
+def priority_availability_card(result):
+    stats = result.stats if result.ok else {}
+    closed = stats.get("priority_queue_closed")
+    free = stats.get("free_queue_closed")
+    if closed is True:
+        priority = "🔴 **Priority queue:** Suspended"
+        message = "Priority processing is currently suspended."
+        color = Colors.WARN
+    elif closed is False:
+        priority = "🟢 **Priority queue:** Open"
+        message = ("Only the free queue is suspended. Priority users can still submit jobs."
+                   if free is True else "Priority users can submit jobs.")
+        color = 0x57F287
+    else:
+        priority = "🟡 **Priority queue:** Unconfirmed"
+        message = ("The free queue is suspended separately from Priority. Check live stats for updates."
+                   if result.ok else "Unable to reach live stats. Try again shortly.")
+        color = Colors.WARN
+    free_label = ("🔴 **Free queue:** Suspended" if free is True else
+                  "🟢 **Free queue:** Open" if free is False else "⚪ **Free queue:** Unconfirmed")
+    metrics = (f"⭐ **Priority jobs queued:** {count_label(stats, 'priority_queued')}\n"
+               f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}")
+    return card("GarlicSaves - Priority Queue", priority + "\n" + free_label,
+                metrics, message, color=color, links=[Link("Live stats", config.STATUS_URL, "📊")])
+
+
+def payment_card(settings, result=None):
+    if result is None or (result.ok and result.stats.get("free_queue_closed") is True):
+        summary = "🔴 **Status:** Suspended\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
+        message = settings["payment_message"]
+    elif result.ok and result.stats.get("free_queue_closed") is False:
+        summary = "🟢 **Status:** Open"
+        message = "Free queue access is currently open."
+    else:
+        summary = "⚠️ **Status:** Unconfirmed"
+        message = "Free queue availability could not be confirmed. Check live stats for updates."
+    return card(settings["payment_title"], summary, message,
+                color=int(settings["payment_color"][1:], 16),
+                links=[Link(settings["payment_button"], settings["payment_url"], "📊")])
 
 
 def next_response(settings, stats):
@@ -325,15 +507,17 @@ async def respond(message, text):
     if not settings["enabled"] or not channel_allowed(message, settings):
         return False
     intent = match_key(text, settings["triggers"], settings["context_matching"], settings["reopening_triggers"],
-                       settings["service_triggers"], settings["priority_triggers"])
+                       settings["service_triggers"], settings["priority_triggers"], settings["payment_triggers"])
     now = time.monotonic()
     channel = message.channel.id
     actor = (channel, message.author.id)
     previous = _context.get(actor)
-    if intent is None and settings["context_matching"] and previous and now - previous[0] < settings["followup_seconds"]:
+    if intent is None and not payment_limited(text, settings["payment_triggers"]) and settings["context_matching"] and previous and now - previous[0] < settings["followup_seconds"]:
         intent = followup_intent(text, previous[1])
     if intent is None:
         return False
+    if has_priority(message.author) and intent == "priority":
+        return True
     _context[actor] = (now, intent)
     key = (*actor, intent)
     for cache in (_last, _channel_last, _card_last):
@@ -354,7 +538,13 @@ async def respond(message, text):
         await send_once(message, priority_card(), "priority", settings, now)
         return True
     result = await cached_status(settings)
-    if result.ok and result.stats.get("free_queue_closed") is True:
+    if intent == "priority_status":
+        await send_once(message, priority_availability_card(result), "priority_status", settings, now)
+    elif intent == "payment":
+        await send_once(message, payment_card(settings, result), "payment", settings, now)
+    elif has_priority(message.author):
+        await send_once(message, status_card(result, show_priority=False), "status", settings, now)
+    elif result.ok and result.stats.get("free_queue_closed") is True:
         view = (status_card(result) if intent == "service" else reopening_card(settings)
                 if intent == "reopening" else next_response(settings, result.stats))
         await send_once(message, view, intent if intent in ("service", "reopening") else "free", settings, now)
@@ -369,7 +559,7 @@ async def respond(message, text):
 
 
 async def send_once(message, view, kind, settings, now):
-    key = (message.channel.id, kind)
+    key = (message.channel.id, "free_availability" if kind in ("free", "reopening") else kind)
     if now - _card_last.get(key, float("-inf")) < settings["duplicate_cooldown"]:
         return
     _card_last[key] = now
@@ -381,7 +571,7 @@ async def send_once(message, view, kind, settings, now):
 def edit_setting(field, value):
     settings = load()
     value = value.strip()
-    base_field = field.removeprefix("variant2_").removeprefix("reopening_").removeprefix("priority_").removeprefix("queue_")
+    base_field = field.removeprefix("variant2_").removeprefix("reopening_").removeprefix("priority_").removeprefix("queue_").removeprefix("payment_")
     if field in ("queue_priority_button", "queue_priority_url", "queue_outage_title", "queue_unreachable_title",
                  "queue_outage_message", "queue_outage_color", "queue_unreachable_color"):
         base_field = field.rsplit("_", 1)[-1]
@@ -395,7 +585,7 @@ def edit_setting(field, value):
         raise ValueError()
     if field.startswith("reopening_") and base_field not in ("title", "message", "color", "button", "url", "triggers"):
         raise ValueError()
-    if field in ("triggers", "reopening_triggers", "service_triggers", "priority_triggers"):
+    if field in ("triggers", "reopening_triggers", "service_triggers", "priority_triggers", "payment_triggers"):
         phrases = list(dict.fromkeys(t.strip() for t in value.split(",") if t.strip()))
         if len(phrases) > 50 or any(len(t) > 120 or not normalize(t) for t in phrases):
             raise ValueError()
@@ -497,9 +687,11 @@ def register(bot):
         await interaction.response.send_message("Saved.", ephemeral=True)
 
     @group.command(name="preview", description="Preview the saved automatic response")
-    async def preview(interaction: discord.Interaction, variant: app_commands.Range[int, 1, 5] = 1):
+    async def preview(interaction: discord.Interaction, variant: app_commands.Range[int, 1, 6] = 1):
         if await check(interaction):
-            if variant == 4:
+            if variant == 6:
+                view = payment_card(load())
+            elif variant == 4:
                 from .support import priority_card
 
                 view = priority_card()
@@ -529,7 +721,7 @@ def register(bot):
         if await check(interaction):
             settings = load()
             intent = match_key(message, settings["triggers"], settings["context_matching"], settings["reopening_triggers"],
-                       settings["service_triggers"], settings["priority_triggers"])
+                       settings["service_triggers"], settings["priority_triggers"], settings["payment_triggers"])
             result = f"Trigger matched: {intent}" if settings["enabled"] and intent else "No active match."
             await interaction.response.send_message(result,
                                                     ephemeral=True)
