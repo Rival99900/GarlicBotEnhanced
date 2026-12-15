@@ -2,7 +2,7 @@
 
 Every message GarlicBot writes itself (status, error codes, tickets, mod-log,
 DMs) is a card: a coloured container with a title, a few blocks of text,
-separators and link buttons. AI chat answers stay plain text.
+separators and link buttons. AI chat answers also use cards.
 
 Discord limits a Components V2 message to 4000 characters of text in total,
 so cards are trimmed to fit instead of failing to send.
