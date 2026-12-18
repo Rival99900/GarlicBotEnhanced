@@ -187,10 +187,8 @@ async def run_next_canary(state: dict) -> None:
                 results["encrypt"] = await _run_canary_operation(session, "encrypt")
                 save_state(state)
                 return
-            completed = await asyncio.gather(
-                *(_run_canary_operation(session, operation) for operation in OPERATIONS)
-            )
-            results.update(zip(OPERATIONS, completed, strict=True))
+            for operation in OPERATIONS:
+                results[operation] = await _run_canary_operation(session, operation)
     except (OSError, ValueError, RuntimeError) as exc:
         log.warning("queue canary setup failed: %s", exc)
     save_state(state)
