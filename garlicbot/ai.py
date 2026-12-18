@@ -8,6 +8,9 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import tempfile
+import time
+from collections import Counter
 
 import aiohttp
 
@@ -59,7 +62,7 @@ async def gemini_call(prompt, system_prompt=None, model=GEMINI_MODEL):
             log.warning("gemini empty response")
             return None
         parts = candidates[0].get("content", {}).get("parts", [])
-        return "".join(part.get("text", "") for part in parts).strip() or None
+        return "".join(part.get("text", "") for part in parts if not part.get("thought")).strip() or None
     except asyncio.TimeoutError:
         log.warning("gemini timeout")
         return None
@@ -126,6 +129,7 @@ def _utf8_truncate(text, limit):
 
 
 async def kimi_cli_call(prompt, system_prompt=None):
+    proc = None
     try:
         context = _utf8_truncate(system_prompt, 90_000) if system_prompt else ""
         prompt = _utf8_truncate(prompt, 24_000)
@@ -139,7 +143,7 @@ async def kimi_cli_call(prompt, system_prompt=None):
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd="/tmp",
+            cwd=tempfile.gettempdir(),
         )
         out, err = await asyncio.wait_for(proc.communicate(), timeout=120)
         if proc.returncode != 0:
@@ -154,7 +158,15 @@ async def kimi_cli_call(prompt, system_prompt=None):
             elif line.strip():
                 lines.append(line.strip())
         return "\n".join(lines).strip() or None
-    except asyncio.TimeoutError:
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         log.warning("kimi timeout")
         return None
     except Exception as e:
@@ -163,6 +175,7 @@ async def kimi_cli_call(prompt, system_prompt=None):
 
 
 async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
+    proc = None
     try:
         cmd = [CLAUDE_BIN, "-p", "--model", CLAUDE_MODEL]
         if system_prompt:
@@ -183,7 +196,15 @@ async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
             log.warning("claude exit=%d", proc.returncode)
             return None
         return out.decode(errors="replace").strip() or None
-    except asyncio.TimeoutError:
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         log.warning("claude timeout")
         return None
     except Exception as e:
@@ -191,20 +212,87 @@ async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
         return None
 
 
-async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True):
-    cli_context = system_prompt[:120_000] if system_prompt else None
-    if not image_paths:
-        result = await claude_cli_call(prompt, cli_context)
-        if result:
-            return result
-        result = await gemini_call(prompt, system_prompt)
-        if result:
-            return result
-        result = await gemini_call(prompt, system_prompt, GEMINI_FALLBACK_MODEL)
-        if result:
-            return result
-        if allow_ollama:
-            return await ollama_call(prompt, system_prompt)
+def usable_answer(result):
+    if not isinstance(result, str):
         return None
-    return await claude_cli_call(prompt, cli_context, image_paths)
+    cleaned = re.sub(r"</?(?:result|antml:[a-z_]+|function_calls?|invoke)[^>]*>", "", result).strip()
+    return cleaned or None
 
+
+# Process-local aggregate health; no prompts, user IDs or credentials are retained.
+provider_health = {}
+ai_counts = Counter()
+_ai_slots = asyncio.Semaphore(3)
+_ai_waiting = 0
+
+
+async def _try_provider(name, call, timeout):
+    now = time.monotonic()
+    state = provider_health.setdefault(name, {"success": 0, "failure": 0, "streak": 0, "retry_at": 0})
+    if state["retry_at"] > now:
+        ai_counts["provider_skips"] += 1
+        return None
+    try:
+        result = usable_answer(await asyncio.wait_for(call(), timeout=timeout))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log.warning("AI provider %s failed: %s", name, type(exc).__name__)
+        result = None
+    if result:
+        state["success"] += 1
+        state["streak"] = 0
+        state["retry_at"] = 0
+    else:
+        state["failure"] += 1
+        state["streak"] += 1
+        if state["streak"] >= 3:
+            state["retry_at"] = time.monotonic() + 60
+    return result
+
+
+async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi):
+    cli_context = system_prompt[:120_000] if system_prompt else None
+    result = await _try_provider("Claude", lambda: claude_cli_call(prompt, cli_context, image_paths), 95)
+    if result:
+        return result
+    if image_paths:
+        prompt += "\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. Ask for the exact error text if needed."
+    for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
+        result = await _try_provider("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model), 95)
+        if result:
+            return result
+    if allow_kimi:
+        result = await _try_provider("Kimi", lambda: kimi_cli_call(prompt, system_prompt), 125)
+        if result:
+            return result
+    if allow_ollama:
+        result = await _try_provider("Ollama", lambda: ollama_call(prompt, system_prompt), 95)
+        if result:
+            return result
+    return None
+
+
+async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True):
+    global _ai_waiting
+    ai_counts["requests"] += 1
+    if _ai_waiting >= 12:
+        ai_counts["busy"] += 1
+        return None
+    _ai_waiting += 1
+    try:
+        try:
+            await asyncio.wait_for(_ai_slots.acquire(), timeout=20)
+        except asyncio.TimeoutError:
+            ai_counts["busy"] += 1
+            return None
+        try:
+            result = await _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi)
+            ai_counts["answered" if result else "failed"] += 1
+            if not result:
+                log.warning("All available AI providers returned no usable answer")
+            return result
+        finally:
+            _ai_slots.release()
+    finally:
+        _ai_waiting -= 1

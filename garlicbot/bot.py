@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import sys
 import time
 import traceback
@@ -17,10 +18,10 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import autoresponse, chat, config, moderation, playstation_errors, queue_monitor, support, tickets
+from . import ai, autoresponse, chat, config, moderation, playstation_errors, queue_monitor, support, tickets
 from .config import log
-from .gt_discord import authorized, handle_gt_mention, register_gt_diagnostics
-from .members import has_roles, is_staff
+from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
+from .members import has_priority, has_roles, is_staff
 from .status import closed_message, fetch_status, save_closed_message, status_card
 from .ui import Colors, Link, card, reply_card, send_card
 
@@ -33,6 +34,7 @@ gt_diagnostics = register_gt_diagnostics(bot)
 autoresponse.register(bot)
 
 _mention_cooldowns: dict[int, float] = {}
+_answered_mentions: dict[int, float] = {}
 _background: set[asyncio.Task] = set()
 
 
@@ -88,6 +90,73 @@ async def queue_message_command(interaction: discord.Interaction, message: str |
         return
     await interaction.response.send_message(
         "Queue message saved.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="help", description="Show GarlicBot support commands")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def help_command(interaction: discord.Interaction):
+    await interaction.response.send_message(view=card(
+        "GarlicBot - Help",
+        "**/priority** - Priority information\n**/queue** - Live queue status\n"
+        "**/error** - PlayStation and GarlicTransfer error lookup",
+        "Mention GarlicBot for other support questions.",
+        color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL)]),
+        ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="error", description="Look up a PlayStation or GarlicTransfer error code")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def error_command(interaction: discord.Interaction, code: str):
+    code = code.strip().upper()
+    if GT_ERROR_RE.fullmatch(code):
+        entry = gt_diagnostics.get(code)
+        view = response_view(entry) if entry else card("Unknown GarlicTransfer code", "Check the exact diagnostic code.", color=Colors.MUTED)
+        await interaction.response.send_message(view=view, allowed_mentions=discord.AllowedMentions.none())
+        return
+    found = playstation_errors.find_code(code)
+    if not found or found.upper() != code:
+        await interaction.response.send_message("Enter an exact error code, such as CE-108255-1 or GT-AUTH-001.", ephemeral=True)
+        return
+    await interaction.response.defer(thinking=True)
+    await interaction.followup.send(view=await playstation_errors.error_reply(found),
+                                    allowed_mentions=discord.AllowedMentions.none())
+
+
+def ai_status_card():
+    lines = []
+    now = time.monotonic()
+    for name, state in sorted(ai.provider_health.items()):
+        status = "Cooling down" if state["retry_at"] > now else "Last call failed" if state["streak"] else "Last call succeeded"
+        lines.append(f"**{name}** - {status} | OK: {state['success']} | Failed: {state['failure']}")
+    totals = "\n".join(f"{key.replace('_', ' ').capitalize()}: {value}" for key, value in sorted(ai.ai_counts.items()))
+    return card("GarlicBot - AI status", "\n".join(lines) or "No provider attempts recorded yet.",
+                totals or "No requests recorded yet.", "Statistics are since the current process started.", color=Colors.INFO)
+
+
+@bot.tree.command(name="ai_status", description="View private AI provider health")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=False, dms=True, private_channels=True)
+async def ai_status_command(interaction: discord.Interaction):
+    if not autoresponse.editor_authorized(interaction):
+        await interaction.response.send_message("Not authorized.", ephemeral=True)
+        return
+    await interaction.response.send_message(view=ai_status_card(), ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="manage", description="Open the private GarlicBot management panel")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=False, dms=True, private_channels=True)
+async def manage_command(interaction: discord.Interaction):
+    if not autoresponse.editor_authorized(interaction):
+        await interaction.response.send_message("Not authorized.", ephemeral=True)
+        return
+    from .response_editor import EditorView
+
+    await interaction.response.send_message("GarlicBot management - choose a card or setting.",
+                                            view=EditorView(interaction.user.id), ephemeral=True)
 
 
 # Lifecycle ----------------------------------------------------------------
@@ -218,10 +287,24 @@ async def _enforce_outfit_screenshot(message: discord.Message) -> bool:
 async def _canned_answer(message: discord.Message, text: str) -> bool:
     # A mention in front ("@garlicbot how do i get priority") must not hide the question.
     text = support.without_mentions(text) or text
+    # Explicit error-help requests work without a bot mention.
+    code = playstation_errors.find_code(text)
+    if code and re.search(r"\b(?:how|fix|help|what|why|getting|keeps? showing)\b", text, re.I):
+        settings = autoresponse.load()
+        if settings["enabled"] and autoresponse.channel_allowed(message, settings):
+            now = time.monotonic()
+            key = (message.channel.id, message.author.id, "error:" + playstation_errors.normalize_code(code))
+            if now - autoresponse._last.get(key, float("-inf")) >= settings["cooldown"]:
+                autoresponse._last[key] = now
+                await reply_card(message, await playstation_errors.error_reply(code))
+            return True
+    if support.priority_role_question(text):
+        await reply_card(message, support.priority_role_card(has_priority(message.author)))
+        return True
     if await autoresponse.respond(message, text):
         return True
     if support.PPR_DELAY_RE.search(text):
-        await reply_card(message, status_card(await fetch_status(), ppr_delay=True))
+        await reply_card(message, status_card(await fetch_status(), ppr_delay=True, show_priority=not has_priority(message.author)))
     elif support.INVALID_API_RE.search(text):
         await reply_card(message, support.invalid_api_card())
     elif support.NETWORK_SETUP_RE.search(text):
@@ -254,6 +337,10 @@ async def _find_error_code(message: discord.Message, text: str) -> str | None:
     code = playstation_errors.find_code(text)
     if code:
         return code
+    # Only inherit an earlier code when the user is actually asking about it.
+    if not re.fullmatch(r"(?i)\s*(?:what(?:\s+is|\x27s)(?:\s+(?:this|that|it|the error|the code))?|(?:what does|does) (?:this|that|it) mean|(?:this|that) (?:error|code)|error(?: code)?|code|explain(?: this| that| it)?|help)[?!.\s]*", text):
+        if not re.search(r"(?i)\b(?:error|code)\b", text):
+            return None
     resolved = getattr(message.reference, "resolved", None) if message.reference else None
     code = playstation_errors.find_code(getattr(resolved, "content", "") or "")
     if code:
@@ -278,12 +365,20 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     role_id = _bot_role_id(message.guild)
     if not _addressed_to_bot(message, role_id):
         return False
-    clean = text.replace(f"<@{bot.user.id}>", "")
+    clean = text.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
     if role_id:
         clean = clean.replace(f"<@&{role_id}>", "")
     clean = clean.strip()
     if not clean:
         return True
+    # Reserve a message before any await/background reply, including in mod-log.
+    now = time.monotonic()
+    for key in list(_answered_mentions):
+        if now - _answered_mentions[key] > 600:
+            del _answered_mentions[key]
+    if message.id in _answered_mentions:
+        return True
+    _answered_mentions[message.id] = now
     is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
     if not is_modlog:
         now = time.time()
@@ -293,8 +388,15 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     if support.latest_release_requested(clean):
         await reply_card(message, support.latest_release_card())
         return True
+    if clean.casefold().strip(" ?!.") in ("queue", "status", "queue status", "server status"):
+        await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load()), show_priority=not has_priority(message.author)))
+        return True
+    if support.priority_role_question(clean):
+        await reply_card(message, support.priority_role_card(has_priority(message.author)))
+        return True
     if support.priority_question(clean):
-        await reply_card(message, support.priority_card())
+        if not has_priority(message.author):
+            await reply_card(message, support.priority_card())
         return True
     code = await _find_error_code(message, clean)
     if code:

@@ -16,6 +16,8 @@ GROUPS = {
                          "variant2_button", "variant2_url", "variant2_enabled"),
     "Free queue reopening": ("reopening_title", "reopening_message", "reopening_eta",
                             "reopening_color", "reopening_button", "reopening_url", "reopening_triggers"),
+    "Payment limitations": ("payment_title", "payment_message", "payment_color", "payment_button",
+                            "payment_url", "payment_triggers", "reopening_eta"),
     "Priority": ("priority_title", "priority_message", "priority_details", "priority_color",
                  "priority_button", "priority_url", "priority_triggers"),
     "Live queue": ("queue_title", "queue_message", "queue_color", "queue_button", "queue_url",
@@ -148,6 +150,8 @@ class EditorView(discord.ui.View):
             view = priority_card()
         elif self.category == "Live queue":
             view = status_card(await fetch_status())
+        elif self.category == "Payment limitations":
+            view = responses.payment_card(settings)
         elif self.category == "Free queue reopening":
             view = responses.reopening_card(settings)
         else:

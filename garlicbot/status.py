@@ -102,7 +102,7 @@ def assessment(stats: dict, ppr_delay: bool = False) -> str:
     return "Free jobs are processing. Priority is typically faster."
 
 
-def status_card(result: StatusResult, ppr_delay: bool = False):
+def status_card(result: StatusResult, ppr_delay: bool = False, show_priority: bool = True):
     from .autoresponse import load
 
     settings = load()
@@ -149,8 +149,8 @@ def status_card(result: StatusResult, ppr_delay: bool = False):
         settings["queue_title"],
         f"{free_indicator} **Free queue:** {free_label} · ⭐ **Priority queue:** {_count(stats.get('priority_queued'))}\n"
         + summary,
-        assessment(stats, ppr_delay),
+        assessment(stats, ppr_delay).replace(" Priority is typically faster.", "") if not show_priority else assessment(stats, ppr_delay),
         settings["queue_message"],
         color=int(settings["queue_color"][1:], 16),
-        links=links,
+        links=links if show_priority else links[:1],
     )
