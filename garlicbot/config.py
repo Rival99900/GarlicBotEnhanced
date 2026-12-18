@@ -50,6 +50,15 @@ HELP_CHANNEL = "issues-and-help"
 SUMMARY_CHANNELS = ["issues-and-help", "testing", "general", "saves"]
 WELCOME_CHANNEL_ID = _env_int("GARLICBOT_WELCOME_CHANNEL_ID", 1576283430902173736)
 MODDED_OUTFITS_CHANNEL_ID = _env_int("GARLICBOT_MODDED_OUTFITS_CHANNEL_ID", 1576773753671655454)
+QUEUE_STATUS_CHANNEL = os.environ.get("GARLICBOT_STATUS_CHANNEL_NAME", "queue-status")
+QUEUE_MONITOR_ENABLED = os.environ.get("GARLICBOT_QUEUE_MONITOR", "0") == "1"
+QUEUE_CANARY_ENABLED = os.environ.get("GARLICBOT_QUEUE_CANARY", "0") == "1"
+FORUM_CLEANUP_ENABLED = os.environ.get("GARLICBOT_FORUM_CLEANUP", "0") == "1"
+FORUM_CLEANUP_CHANNELS = [
+    name.strip() for name in os.environ.get("GARLICBOT_FORUM_CLEANUP_CHANNELS", "troublesome-saves").split(",")
+    if name.strip()
+]
+FORUM_INACTIVE_DAYS = _env_int("GARLICBOT_FORUM_INACTIVE_DAYS", 14)
 
 # Data files
 ERROR_CODES_FILE = _data_file("error_codes.json")

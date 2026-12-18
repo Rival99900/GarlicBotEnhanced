@@ -392,3 +392,30 @@ async def purge_stale_tickets(guilds) -> int:
                 save_state(kept)
     return archived_count
 
+
+
+async def purge_dead_forum_posts(guilds, dry_run: bool = False) -> list:
+    """Archive inactive forum posts without deleting their content."""
+    stale = []
+    cutoff = datetime.now(timezone.utc) - timedelta(days=config.FORUM_INACTIVE_DAYS)
+    for guild in guilds:
+        for channel in guild.channels:
+            if not isinstance(channel, discord.ForumChannel) or channel.name not in config.FORUM_CLEANUP_CHANNELS:
+                continue
+            for thread in channel.threads:
+                if _activity(thread) > cutoff or getattr(thread.flags, "pinned", False):
+                    continue
+                stale.append(thread)
+                if dry_run:
+                    continue
+                try:
+                    await thread.edit(
+                        locked=True,
+                        archived=True,
+                        reason=f"Forum post archived after {config.FORUM_INACTIVE_DAYS} days of inactivity",
+                    )
+                    log.info("archived inactive forum post %s (%s)", thread.name, thread.id)
+                except discord.HTTPException as exc:
+                    log.warning("failed to archive forum post %s (%s): %s", thread.name, thread.id, exc)
+                await asyncio.sleep(0.1)
+    return stale

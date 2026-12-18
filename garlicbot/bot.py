@@ -17,7 +17,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import autoresponse, chat, config, moderation, playstation_errors, support, tickets
+from . import autoresponse, chat, config, moderation, playstation_errors, queue_monitor, support, tickets
 from .config import log
 from .gt_discord import authorized, handle_gt_mention, register_gt_diagnostics
 from .members import has_roles, is_staff
@@ -112,6 +112,8 @@ async def on_ready():
     log.info("logged in as %s (id %s)", bot.user, bot.user.id)
     if not stale_ticket_cleanup.is_running():
         stale_ticket_cleanup.start()
+    if config.QUEUE_MONITOR_ENABLED and not queue_status_refresh.is_running():
+        queue_status_refresh.start()
 
 
 @bot.event
@@ -138,12 +140,27 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 async def stale_ticket_cleanup():
     try:
         await tickets.purge_stale_tickets(bot.guilds)
+        if config.FORUM_CLEANUP_ENABLED:
+            await tickets.purge_dead_forum_posts(bot.guilds)
     except Exception:  # noqa: BLE001 - the loop must survive any failure
         log.exception("stale ticket cleanup failed")
 
 
 @stale_ticket_cleanup.before_loop
 async def before_stale_ticket_cleanup():
+    await bot.wait_until_ready()
+
+
+@tasks.loop(minutes=5)
+async def queue_status_refresh():
+    try:
+        await queue_monitor.refresh(bot.guilds)
+    except Exception:  # noqa: BLE001 - the loop must survive any failure
+        log.exception("queue status refresh failed")
+
+
+@queue_status_refresh.before_loop
+async def before_queue_status_refresh():
     await bot.wait_until_ready()
 
 
