@@ -400,7 +400,10 @@ async def purge_dead_forum_posts(guilds, dry_run: bool = False) -> list:
     cutoff = datetime.now(timezone.utc) - timedelta(days=config.FORUM_INACTIVE_DAYS)
     for guild in guilds:
         for channel in guild.channels:
-            if not isinstance(channel, discord.ForumChannel) or channel.name not in config.FORUM_CLEANUP_CHANNELS:
+            if not isinstance(channel, discord.ForumChannel) or (
+                getattr(channel, "id", None) not in config.FORUM_CLEANUP_CHANNEL_IDS
+                and channel.name not in config.FORUM_CLEANUP_CHANNELS
+            ):
                 continue
             for thread in channel.threads:
                 if _activity(thread) > cutoff or getattr(thread.flags, "pinned", False):

@@ -58,6 +58,10 @@ FORUM_CLEANUP_CHANNELS = [
     name.strip() for name in os.environ.get("GARLICBOT_FORUM_CLEANUP_CHANNELS", "troublesome-saves").split(",")
     if name.strip()
 ]
+FORUM_CLEANUP_CHANNEL_IDS = frozenset(
+    int(part) for part in os.environ.get("GARLICBOT_FORUM_CLEANUP_CHANNEL_IDS", "1571545161698246748").split(",")
+    if re.fullmatch(r"[0-9]{1,20}", part.strip())
+)
 FORUM_INACTIVE_DAYS = _env_int("GARLICBOT_FORUM_INACTIVE_DAYS", 7)
 
 # Data files
