@@ -58,7 +58,7 @@ FORUM_CLEANUP_CHANNELS = [
     name.strip() for name in os.environ.get("GARLICBOT_FORUM_CLEANUP_CHANNELS", "troublesome-saves").split(",")
     if name.strip()
 ]
-FORUM_INACTIVE_DAYS = _env_int("GARLICBOT_FORUM_INACTIVE_DAYS", 14)
+FORUM_INACTIVE_DAYS = _env_int("GARLICBOT_FORUM_INACTIVE_DAYS", 7)
 
 # Data files
 ERROR_CODES_FILE = _data_file("error_codes.json")
