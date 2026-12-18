@@ -418,4 +418,5 @@ async def purge_dead_forum_posts(guilds, dry_run: bool = False) -> list:
                 except discord.HTTPException as exc:
                     log.warning("failed to archive forum post %s (%s): %s", thread.name, thread.id, exc)
                 await asyncio.sleep(0.1)
+    log.info("forum cleanup found %d stale post(s)", len(stale))
     return stale

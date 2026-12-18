@@ -56,7 +56,7 @@ class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(overwrites[guild.default_role].send_messages)
         self.assertTrue(overwrites[guild.me].send_messages)
 
-    async def test_canary_rotates_operations_and_records_failures(self):
+    async def test_canary_runs_all_operations_and_records_failures(self):
         (self.root / "canary.key").write_text("secret")
         (self.root / "save.zip").write_bytes(b"save")
         state = {}
@@ -64,9 +64,7 @@ class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
             await queue_monitor.run_next_canary(state)
             (self.root / "encrypted.zip").write_bytes(b"encrypted")
             await queue_monitor.run_next_canary(state)
-            await queue_monitor.run_next_canary(state)
-        self.assertEqual([call.args[1] for call in submit.await_args_list], ["encrypt", "decrypt", "resign"])
-        self.assertEqual(state["canary"]["next"], 0)
+        self.assertEqual([call.args[1] for call in submit.await_args_list], ["encrypt", "encrypt", "decrypt", "resign"])
         self.assertTrue(all(state["canary"]["results"][op]["ok"] for op in queue_monitor.OPERATIONS))
         with patch.object(queue_monitor, "_submit_and_wait", AsyncMock(side_effect=RuntimeError("test failure"))):
             await queue_monitor.run_next_canary(state)

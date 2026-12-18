@@ -117,7 +117,7 @@ def monitor_card(result: StatusResult, state: dict):
     return card(
         "GarlicSaves live queue",
         description,
-        "One small canary operation is timed per refresh; each operation is tested every 15 minutes.",
+        "Encrypt, decrypt, and resign are timed on every refresh.",
         color=Colors.BRAND,
         footer="Refreshes every 5 minutes",
         links=[Link("Queue status", config.STATUS_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡")],
@@ -165,26 +165,34 @@ async def _submit_and_wait(session: aiohttp.ClientSession, operation: str) -> fl
     return time.monotonic() - started
 
 
-async def run_next_canary(state: dict) -> None:
-    canary = state.setdefault("canary", {})
-    results = canary.setdefault("results", {})
-    next_index = int(canary.get("next", 0)) % len(OPERATIONS)
-    operation = OPERATIONS[next_index]
-    if operation != "encrypt" and not CANARY_ENCRYPTED_FILE.is_file():
-        operation = "encrypt"
-    canary["next"] = (OPERATIONS.index(operation) + 1) % len(OPERATIONS)
+async def _run_canary_operation(session: aiohttp.ClientSession, operation: str) -> dict:
     latest = {"at": datetime.now(timezone.utc).isoformat(), "ok": False}
+    try:
+        latest["seconds"] = await _submit_and_wait(session, operation)
+        latest["ok"] = True
+    except (OSError, ValueError, RuntimeError, TimeoutError, KeyError, TypeError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        latest["error"] = str(exc)[:300]
+        log.warning("queue canary %s failed: %s", operation, exc)
+    return latest
+
+
+async def run_next_canary(state: dict) -> None:
+    results = state.setdefault("canary", {}).setdefault("results", {})
     try:
         key = CANARY_KEY_FILE.read_text(encoding="utf-8").strip()
         if not key or not CANARY_SAVE_FILE.is_file():
             raise RuntimeError("canary is not configured")
         async with aiohttp.ClientSession(headers={"X-Worker-Key": key}) as session:
-            latest["seconds"] = await _submit_and_wait(session, operation)
-        latest["ok"] = True
-    except (OSError, ValueError, RuntimeError, TimeoutError, KeyError, TypeError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
-        latest["error"] = str(exc)[:300]
-        log.warning("queue canary %s failed: %s", operation, exc)
-    results[operation] = latest
+            if not CANARY_ENCRYPTED_FILE.is_file():
+                results["encrypt"] = await _run_canary_operation(session, "encrypt")
+                save_state(state)
+                return
+            completed = await asyncio.gather(
+                *(_run_canary_operation(session, operation) for operation in OPERATIONS)
+            )
+            results.update(zip(OPERATIONS, completed, strict=True))
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.warning("queue canary setup failed: %s", exc)
     save_state(state)
 
 

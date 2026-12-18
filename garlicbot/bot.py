@@ -63,15 +63,6 @@ async def priority_command(interaction: discord.Interaction):
     await interaction.response.send_message(view=support.priority_card(), allowed_mentions=discord.AllowedMentions.none())
 
 
-@bot.tree.command(name="queue", description="Check the GarlicSaves queue and server status")
-@app_commands.allowed_installs(guilds=True, users=True)
-@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def queue_command(interaction: discord.Interaction):
-    await interaction.response.defer(thinking=True)
-    await interaction.followup.send(view=status_card(await fetch_status()),
-                                    allowed_mentions=discord.AllowedMentions.none())
-
-
 @bot.tree.command(name="queue_message", description="Edit the closed free queue message")
 @app_commands.dm_only()
 async def queue_message_command(interaction: discord.Interaction, message: str | None = None):
@@ -98,7 +89,7 @@ async def queue_message_command(interaction: discord.Interaction, message: str |
 async def help_command(interaction: discord.Interaction):
     await interaction.response.send_message(view=card(
         "GarlicBot - Help",
-        "**/priority** - Priority information\n**/queue** - Live queue status\n"
+        "**/priority** - Priority information\n"
         "**/error** - PlayStation and GarlicTransfer error lookup",
         "Mention GarlicBot for other support questions.",
         color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL)]),
@@ -181,6 +172,8 @@ async def on_ready():
     log.info("logged in as %s (id %s)", bot.user, bot.user.id)
     if not stale_ticket_cleanup.is_running():
         stale_ticket_cleanup.start()
+    if config.FORUM_CLEANUP_ENABLED and not forum_cleanup.is_running():
+        forum_cleanup.start()
     if config.QUEUE_MONITOR_ENABLED and not queue_status_refresh.is_running():
         queue_status_refresh.start()
 
@@ -209,14 +202,25 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 async def stale_ticket_cleanup():
     try:
         await tickets.purge_stale_tickets(bot.guilds)
-        if config.FORUM_CLEANUP_ENABLED:
-            await tickets.purge_dead_forum_posts(bot.guilds)
     except Exception:  # noqa: BLE001 - the loop must survive any failure
         log.exception("stale ticket cleanup failed")
 
 
 @stale_ticket_cleanup.before_loop
 async def before_stale_ticket_cleanup():
+    await bot.wait_until_ready()
+
+
+@tasks.loop(hours=1)
+async def forum_cleanup():
+    try:
+        await tickets.purge_dead_forum_posts(bot.guilds)
+    except Exception:  # noqa: BLE001 - the loop must survive any failure
+        log.exception("forum cleanup failed")
+
+
+@forum_cleanup.before_loop
+async def before_forum_cleanup():
     await bot.wait_until_ready()
 
 
