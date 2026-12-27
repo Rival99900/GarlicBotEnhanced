@@ -261,6 +261,20 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.reply.await_count, 1)
         chat.reply.assert_not_awaited()
 
+    async def test_queue_mention_points_to_the_live_channel(self):
+        live = ("<#123>", "https://discord.com/channels/1/123/456")
+        with patch.object(garlicbot.queue_monitor, "status_location", lambda guild: live):
+            for text in ("queue", "queue?", "how long is the queue right now", "what's the queue status", "server status"):
+                with self.subTest(text=text):
+                    garlicbot._mention_cooldowns.clear()
+                    message = await self.ask(f"<@222> {text}", mention=True)
+                    view = sent_view(message.reply)
+                    self.assertIn("**42** free jobs waiting · **3** Priority.\nFollow the queue live in <#123>.", view_text(view))
+                    self.assertEqual(view_links(view), [live[1]])
+        chat.reply.assert_not_awaited()
+        for text in ("my save is stuck in the queue", "queue error CE-112025-1", "why is the queue closed"):
+            self.assertFalse(support.queue_question(text), text)
+
     async def test_informal_priority_link_requests_get_card(self):
         for text, mention in (("prio link plz", False), ("<@222> prio link plz", True),
                               ("priority link please", False), ("link for priority pls", False)):
@@ -443,7 +457,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 patch("garlicbot.knowledge.knowledge", lambda: ""), \
                 patch("garlicbot.knowledge.source_context", lambda: ""):
             await chat.reply(message, "help me", bot_user())
-        self.assertIn("Support temporarily unavailable", view_text(sent_view(message.reply)))
+        self.assertIn("I don't have an answer right now", view_text(sent_view(message.reply)))
 
     async def test_answer_is_card_without_leaked_markup(self):
         message = fake_message("hi", user=bot_user())
@@ -453,11 +467,6 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.reply.await_count, 1)
         self.assertIn("Use the installer.", view_text(sent_view(message.reply)))
         self.assertNotIn("<result>", view_text(sent_view(message.reply)))
-
-    def test_chunks(self):
-        chunks = list(chat.message_chunks("word " * 1000, limit=100))
-        self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
-        self.assertEqual(" ".join(chunks).split(), ["word"] * 1000)
 
 
 if __name__ == "__main__":

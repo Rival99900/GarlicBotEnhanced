@@ -9,20 +9,42 @@ on:
 permissions:
   contents: read
 
+# A new push to the same branch replaces the run in progress.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.10", "3.13"]
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install ruff
+      - run: ruff check --output-format=github .
+
+  test:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install
-        run: python -m pip install aiohttp "discord.py>=2.6,<3" ruff
-      - name: Lint
-        run: ruff check .
+        run: python -m pip install "aiohttp>=3.9" "discord.py>=2.7,<3"  # same as pyproject.toml
+      - name: Compile every file
+        run: python -W error::SyntaxWarning -m compileall -q garlicbot garlic_discord_mod.py tests
       - name: Tests
         run: python -m unittest discover -s tests -v

@@ -9,6 +9,7 @@ so cards are trimmed to fit instead of failing to send.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -103,7 +104,7 @@ def _fit(texts: list[str]) -> list[str]:
 
 
 def card(
-    title: str,
+    title: str | None,
     *blocks: Block,
     color: int = Colors.BRAND,
     footer: str | None = None,
@@ -115,13 +116,18 @@ def card(
     """Build a card.
 
     blocks: strings become text, SEP a divider, ui items are added as they are.
+    title: shown as a level 3 heading, unless it already starts with "# ", "## "
+    or "### ". None gives a card without a title.
     links: URL buttons under the text. actions: interactive items (buttons,
     selects) in their own row. thumbnail: image shown right of the title.
     """
-    title = "### " + _clip(title, TITLE_LIMIT)
+    if title and not re.match(r"#{1,3} ", title):
+        title = "### " + title
     strings = [block for block in blocks if isinstance(block, str) and block]
-    fitted = iter(_fit([title, *strings]))
-    title = next(fitted)
+    if not title:
+        thumbnail = None  # the image sits beside the title
+    fitted = iter(_fit([_clip(title, TITLE_LIMIT + 4), *strings] if title else strings))
+    title = next(fitted) if title else None
 
     container = ui.Container(accent_color=color)
     blocks = [block for block in blocks if block is not None and block != ""]
@@ -133,7 +139,7 @@ def card(
             blocks.pop(0)
             beside.append(ui.TextDisplay(next(fitted)))
         container.add_item(ui.Section(*beside, accessory=ui.Thumbnail(thumbnail)))
-    else:
+    elif title:
         container.add_item(ui.TextDisplay(title))
 
     previous_sep = False

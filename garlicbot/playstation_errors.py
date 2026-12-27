@@ -193,7 +193,7 @@ def error_card(code: str, results: list[dict] | None = None, source: str = "garl
             "Free PPR jobs wait when the workers cannot keep up. This is not a problem with your save or your network.",
             "**Priority Queue** usually avoids this delay. Resubmitting does not move you ahead.",
             color=Colors.WARN,
-            links=[Link("Get Priority", config.PRIORITY_URL, "⚡"), Link("Live queue", config.STATUS_URL, "📊")],
+            links=[Link("Get Priority", config.PRIORITY_URL, "⚡"), Link("Live queue", config.STATS_PAGE_URL, "📊")],
         )
 
     data_transfer = any(item["sce"].startswith("SCE_DATA_TRANSFER_") for item in results)

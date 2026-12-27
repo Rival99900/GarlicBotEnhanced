@@ -18,7 +18,19 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from . import ai, autoresponse, chat, config, moderation, playstation_errors, queue_monitor, support, tickets
+from . import (
+    ai,
+    autoresponse,
+    chat,
+    config,
+    emoji_import,
+    free_save,
+    moderation,
+    playstation_errors,
+    queue_monitor,
+    support,
+    tickets,
+)
 from .config import log
 from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
 from .members import has_priority, has_roles, is_staff
@@ -32,6 +44,8 @@ intents.members = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 gt_diagnostics = register_gt_diagnostics(bot)
 autoresponse.register(bot)
+emoji_import.register(bot)
+free_save.register(bot)
 
 _mention_cooldowns: dict[int, float] = {}
 _answered_mentions: dict[int, float] = {}
@@ -89,9 +103,12 @@ async def queue_message_command(interaction: discord.Interaction, message: str |
 async def help_command(interaction: discord.Interaction):
     await interaction.response.send_message(view=card(
         "GarlicBot - Help",
-        "**/priority** - Priority information\n"
-        "**/error** - PlayStation and GarlicTransfer error lookup",
-        "Mention GarlicBot for other support questions.",
+        "`/priority` Priority plans and link\n"
+        "`/error` meaning of a PlayStation or GarlicTransfer code\n"
+        + ("`/free-save` private save jobs, in my DMs\n" if free_save.ENABLED else "")
+        + "`/addemoji` add up to 50 emojis (needs Create Expressions)",
+        "Mention me with a question for anything else, in your language. "
+        "Mention me with `queue` for the live queue.",
         color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL)]),
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
@@ -155,6 +172,7 @@ async def manage_command(interaction: discord.Interaction):
 @bot.event
 async def setup_hook():
     bot.add_view(tickets.TicketControls())
+    bot.add_view(queue_monitor.monitor_controls())
     if bot.tree.get_commands():
         try:
             synced = await bot.tree.sync()
@@ -185,10 +203,21 @@ async def on_error(event: str, *args, **kwargs):
 
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.CommandOnCooldown):
+        await _tell(interaction, card("Slow down a little", f"Try again in {int(error.retry_after) + 1} seconds.",
+                                      color=Colors.WARN))
+        return
+    if isinstance(error, app_commands.CheckFailure):
+        await _tell(interaction, card("Not available here", "You can't use this command, or not in this channel.",
+                                      color=Colors.WARN))
+        return
     log.error("slash command %s failed: %s", getattr(interaction.command, "name", "?"), error,
               exc_info=(type(error), error, error.__traceback__))
-    view = card("Something went wrong", "The command failed. The error was logged for the bot owner.",
-                color=Colors.ERROR)
+    await _tell(interaction, card("Something went wrong", "The command failed. The error was logged for the bot owner.",
+                                  color=Colors.ERROR))
+
+
+async def _tell(interaction: discord.Interaction, view) -> None:
     try:
         if interaction.response.is_done():
             await interaction.followup.send(view=view, ephemeral=True)
@@ -392,8 +421,12 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     if support.latest_release_requested(clean):
         await reply_card(message, support.latest_release_card())
         return True
-    if clean.casefold().strip(" ?!.") in ("queue", "status", "queue status", "server status"):
-        await reply_card(message, status_card(await autoresponse.cached_status(autoresponse.load()), show_priority=not has_priority(message.author)))
+    if support.queue_question(clean):
+        result = await autoresponse.cached_status(autoresponse.load())
+        live = queue_monitor.status_location(message.guild)
+        # The live channel has the full picture, so the answer only points to it.
+        await reply_card(message, queue_monitor.pointer_card(live, result) if live
+                         else status_card(result, show_priority=not has_priority(message.author)))
         return True
     if support.priority_role_question(clean):
         await reply_card(message, support.priority_role_card(has_priority(message.author)))

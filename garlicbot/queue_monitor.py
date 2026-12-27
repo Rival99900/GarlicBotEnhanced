@@ -1,4 +1,9 @@
-"""Persistent queue channel and rotating save-operation canaries."""
+"""Live queue channel (#queue-status) and timed save-operation canaries.
+
+One message per server is kept up to date. Each refresh publishes the public
+statistics first, then times the canaries once (not once per server) and
+publishes again, so a slow canary never holds back the queue numbers.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -13,8 +18,8 @@ import discord
 
 from . import config
 from .config import log
-from .status import StatusResult, fetch_status
-from .ui import Colors, Link, card, escape
+from .status import StatusResult, count, fetch_status, queue_state
+from .ui import SEP, Colors, Link, card, subtext
 
 OPERATIONS = ("encrypt", "decrypt", "resign")
 CANARY_TIMEOUT = 90
@@ -23,7 +28,13 @@ CANARY_KEY_FILE = Path(os.environ.get("GARLICBOT_CANARY_KEY_FILE", "~/.garlic_ca
 CANARY_SAVE_FILE = Path(os.environ.get("GARLICBOT_CANARY_SAVE_FILE", "~/.garlic_canary_save.zip")).expanduser()
 CANARY_ENCRYPTED_FILE = Path(os.environ.get("GARLICBOT_CANARY_ENCRYPTED_FILE", "~/.garlic_canary_encrypted.zip")).expanduser()
 CANARY_ACCOUNT_ID = os.environ.get("GARLICBOT_CANARY_ACCOUNT_ID", "0123456789abcdef")
+HISTORY_SIZE = 12  # one hour of canaries at five minutes each
+SLOW_FACTOR = 3  # a run this many times over the average is marked slow
+REFRESH_ID = "garlicbot:queue:refresh"
+REFRESH_COOLDOWN = 20
+REFRESH_MINUTES = 5
 _monitor_lock = asyncio.Lock()
+_manual_refresh: dict[int, float] = {}
 
 
 def load_state() -> dict:
@@ -70,58 +81,152 @@ async def ensure_status_message(guild):
         except discord.NotFound:
             message = None
     if message is None:
-        message = await channel.send(view=card("GarlicSaves live queue", "Loading the current queue status…", color=Colors.INFO))
+        message = await channel.send(view=card("🧄 GarlicSaves live queue", "Loading the current numbers…", color=Colors.INFO))
     guild_state["message_id"] = str(message.id)
     save_state(state)
     return channel, message
 
 
-def _age_seconds(timestamp: str | None) -> int | None:
-    if not timestamp:
-        return None
+def _timestamp(value: str | None) -> int | None:
     try:
-        return max(0, int((datetime.now(timezone.utc) - datetime.fromisoformat(timestamp)).total_seconds()))
-    except ValueError:
+        return int(datetime.fromisoformat(value).timestamp()) if value else None
+    except (TypeError, ValueError):
         return None
 
 
-def monitor_card(result: StatusResult, state: dict):
-    if not result.ok:
-        detail = f"HTTP {result.http_status}" if result.http_status else "unreachable"
-        return card("GarlicSaves live queue", f"The stats endpoint is **{detail}** after **{result.elapsed:.2f}s**.",
-                    color=Colors.ERROR, links=[Link("Open GarlicSaves", config.SITE_URL, "🧄")])
-    stats = result.stats
+def _seconds(latest: dict) -> float | None:
+    value = latest.get("seconds")
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def operation_line(operation: str, latest: dict | None, history: list | None = None) -> str:
+    """One short line per operation, so nothing wraps on a phone."""
+    label = f"**{operation.title()}**"
+    if not latest:
+        return f"⚪ {label} · not tested yet"
+    seconds = _seconds(latest)
+    if not latest.get("ok") or seconds is None:
+        at = _timestamp(latest.get("at"))
+        return f"🔴 {label} · failed" + (f" <t:{at}:R>" if at else "")
+    past = [value for value in history or [] if isinstance(value, (int, float))]
+    line = f"{label} · `{seconds:.2f}s`"
+    if len(past) >= 3:
+        average = sum(past) / len(past)
+        line += f" · avg `{average:.2f}s`"
+        if seconds > 5 and seconds > average * SLOW_FACTOR:
+            return "🟡 " + line + " · slow"
+    return "🟢 " + line
+
+
+def _queue_block(stats: dict) -> str:
+    state = queue_state(stats)
+    lines = [f"### {state.icon} Free queue · {state.label}", f"**{count(stats, 'free_queued')}** waiting"]
+    running = stats.get("free_running")
+    if isinstance(running, int):
+        lines[-1] += f" · **{running}** running"
+    if state.reopens_at:
+        lines.append(f"Reopens <t:{state.reopens_at}:R>")
+    return "\n".join(lines)
+
+
+def _priority_block(stats: dict) -> str:
+    closed = stats.get("priority_queue_closed") is True
+    line = f"**{count(stats, 'priority_queued')}** waiting"
+    running = stats.get("priority_running")
+    if isinstance(running, int):
+        line += f" · **{running}** running"
+    return f"### {'🔴' if closed else '⭐'} Priority queue · {'Closed' if closed else 'Open'}\n{line}"
+
+
+def _activity_block(stats: dict) -> str:
     rates = stats.get("stats") if isinstance(stats.get("stats"), dict) else {}
-    free = stats.get("free_queued", stats.get("queued", 0))
-    priority = stats.get("priority_queued", 0)
-    workers = stats.get("workers_online", 0)
-    speed_lines = []
-    results = state.get("canary", {}).get("results", {})
-    for operation in OPERATIONS:
-        latest = results.get(operation)
-        if not latest:
-            speed_lines.append(f"⚪ **{operation.title()}:** waiting for first test")
-            continue
-        age = _age_seconds(latest.get("at"))
-        age_text = f"{age // 60}m ago" if age is not None else "previously"
-        if latest.get("ok"):
-            speed_lines.append(f"🟢 **{operation.title()}:** {latest['seconds']:.2f}s · {age_text}")
-        else:
-            speed_lines.append(f"🔴 **{operation.title()}:** failed · {age_text}")
-    description = (
-        f"🟢 **Free queue:** {free} · ⭐ **Priority queue:** {priority}\n"
-        f"👷 **Workers:** {workers} · 💾 **Saves/min:** {rates.get('save_submissions_per_min', 0)}"
-        f" · 🔑 **PPR/min:** {rates.get('ppr_submissions_per_min', 0)}\n\n"
-        + "\n".join(speed_lines)
-    )
-    return card(
-        "GarlicSaves live queue",
-        description,
-        "Encrypt, decrypt, and resign are timed on every refresh.",
-        color=Colors.BRAND,
-        footer="Refreshes every 5 minutes",
-        links=[Link("Queue status", config.STATUS_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡")],
-    )
+
+    def rate(key: str) -> str:
+        value = rates.get(key)
+        return f"{value:,.0f}" if isinstance(value, (int, float)) else "—"
+
+    return "\n".join((
+        f"👷 **{count(stats, 'workers_online')}** workers online",
+        f"💾 **{rate('save_submissions_per_min')}** saves per minute",
+        f"🔑 **{rate('ppr_submissions_per_min')}** PPR per minute",
+    ))
+
+
+class MonitorControls(discord.ui.LayoutView):
+    """The live card. Without content it only holds the Refresh button: that
+    instance is registered in setup_hook so the button survives restarts."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.refresh_button = discord.ui.Button(
+            label="Refresh", emoji="🔄", style=discord.ButtonStyle.secondary, custom_id=REFRESH_ID)
+        self.refresh_button.callback = refresh_from_button
+
+
+def monitor_controls() -> MonitorControls:
+    view = MonitorControls()
+    view.add_item(discord.ui.ActionRow(view.refresh_button))
+    return view
+
+
+def _buttons(view: MonitorControls, *links: Link) -> discord.ui.ActionRow:
+    return discord.ui.ActionRow(
+        *(discord.ui.Button(label=link.label, url=link.url, emoji=link.emoji) for link in links), view.refresh_button)
+
+
+def monitor_card(result: StatusResult, state: dict, now: int | None = None):
+    view = MonitorControls()
+    now = int(time.time()) if now is None else now
+    updated = subtext(f"Updated <t:{now}:R> · refreshes every {REFRESH_MINUTES} minutes")
+    if not result.ok:
+        detail = f"answered **HTTP {result.http_status}**" if result.http_status else "can't be reached"
+        return card("🧄 GarlicSaves live queue", updated, SEP,
+                    f"### 🔴 No live numbers\nThe GarlicSaves statistics {detail} right now.",
+                    _buttons(view, Link("Open GarlicSaves", config.SITE_URL, "🧄")),
+                    color=Colors.ERROR, view=view)
+    stats = result.stats
+    blocks: list = [updated, SEP, _queue_block(stats), _priority_block(stats)]
+    canary = state.get("canary") if isinstance(state.get("canary"), dict) else {}
+    results = canary.get("results") or {}
+    if config.QUEUE_CANARY_ENABLED or results:
+        history = canary.get("history") or {}
+        blocks += [SEP, "### ⏱️ Test saves\n" + "\n".join(
+            operation_line(operation, results.get(operation), history.get(operation)) for operation in OPERATIONS)]
+    blocks += [SEP, _activity_block(stats),
+               _buttons(view, Link("Stats", config.STATS_PAGE_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡"))]
+    failing = [operation for operation in OPERATIONS if results.get(operation) and not results[operation].get("ok")]
+    color = Colors.ORANGE if failing else queue_state(stats).color
+    return card("🧄 GarlicSaves live queue", *blocks, color=color, view=view)
+
+
+def status_location(guild) -> tuple[str, str] | None:
+    """(channel mention, link to the live message) when the monitor runs and its channel exists."""
+    if not config.QUEUE_MONITOR_ENABLED:
+        return None  # an old channel would show old numbers
+    channel = discord.utils.get(getattr(guild, "text_channels", None) or [], name=config.QUEUE_STATUS_CHANNEL)
+    if channel is None:
+        return None
+    url = f"https://discord.com/channels/{guild.id}/{channel.id}"
+    saved = load_state().get("guilds", {}).get(str(guild.id), {})
+    if saved.get("channel_id") == str(channel.id) and saved.get("message_id"):
+        url += f"/{saved['message_id']}"
+    return f"<#{channel.id}>", url
+
+
+def pointer_card(location: tuple[str, str], result: StatusResult):
+    """Short answer to "@garlicbot queue": the state now, and where to follow it."""
+    mention, url = location
+    if result.ok:
+        state = queue_state(result.stats)
+        title, color = f"{state.icon} Free queue · {state.label}", state.color
+        line = (f"**{count(result.stats, 'free_queued')}** free jobs waiting · "
+                f"**{count(result.stats, 'priority_queued')}** Priority.")
+        if state.reopens_at:
+            line += f" Reopens <t:{state.reopens_at}:R>."
+    else:
+        title, color, line = "🔴 No live numbers right now", Colors.ERROR, "The GarlicSaves statistics didn't answer."
+    return card(title, f"{line}\nFollow the queue live in {mention}.", color=color,
+                links=[Link("Open live queue", url, "📊")])
 
 
 def _canary_source(operation: str) -> Path:
@@ -176,33 +281,59 @@ async def _run_canary_operation(session: aiohttp.ClientSession, operation: str) 
     return latest
 
 
+def _record(state: dict, operation: str, latest: dict) -> None:
+    canary = state.setdefault("canary", {})
+    canary.setdefault("results", {})[operation] = latest
+    if latest.get("ok"):
+        history = canary.setdefault("history", {}).setdefault(operation, [])
+        history.append(round(latest["seconds"], 3))
+        del history[:-HISTORY_SIZE]
+
+
 async def run_next_canary(state: dict) -> None:
-    results = state.setdefault("canary", {}).setdefault("results", {})
     try:
         key = CANARY_KEY_FILE.read_text(encoding="utf-8").strip()
         if not key or not CANARY_SAVE_FILE.is_file():
             raise RuntimeError("canary is not configured")
         async with aiohttp.ClientSession(headers={"X-Worker-Key": key}) as session:
             if not CANARY_ENCRYPTED_FILE.is_file():
-                results["encrypt"] = await _run_canary_operation(session, "encrypt")
+                _record(state, "encrypt", await _run_canary_operation(session, "encrypt"))
                 save_state(state)
                 return
             for operation in OPERATIONS:
-                results[operation] = await _run_canary_operation(session, operation)
+                _record(state, operation, await _run_canary_operation(session, operation))
     except (OSError, ValueError, RuntimeError) as exc:
         log.warning("queue canary setup failed: %s", exc)
     save_state(state)
 
 
+async def _publish(guilds, result: StatusResult) -> None:
+    for guild in guilds:
+        try:
+            _channel, message = await ensure_status_message(guild)
+            await message.edit(view=monitor_card(result, load_state()))
+        except (discord.HTTPException, OSError, ValueError) as exc:
+            log.warning("queue monitor refresh failed in %s: %s", guild.name, exc)
+
+
 async def refresh(guilds) -> None:
     async with _monitor_lock:
-        for guild in guilds:
-            try:
-                _channel, message = await ensure_status_message(guild)
-                state = load_state()
-                if config.QUEUE_CANARY_ENABLED:
-                    await run_next_canary(state)
-                result = await fetch_status()
-                await message.edit(view=monitor_card(result, state))
-            except (discord.HTTPException, OSError, ValueError) as exc:
-                log.warning("queue monitor refresh failed in %s: %s", guild.name, exc)
+        await _publish(guilds, await fetch_status())
+        if not config.QUEUE_CANARY_ENABLED:
+            return
+        state = load_state()
+        await run_next_canary(state)
+        await _publish(guilds, await fetch_status())
+
+
+async def refresh_from_button(interaction: discord.Interaction) -> None:
+    """Refresh button: new statistics only, the canaries keep their own pace."""
+    key, now = interaction.message.id, time.monotonic()
+    wait = REFRESH_COOLDOWN - (now - _manual_refresh.get(key, float("-inf")))
+    if wait > 0:
+        await interaction.response.send_message(
+            view=card("Already up to date", f"Try again in {int(wait) + 1} seconds.", color=Colors.MUTED), ephemeral=True)
+        return
+    _manual_refresh[key] = now
+    await interaction.response.defer()
+    await interaction.edit_original_response(view=monitor_card(await fetch_status(), load_state()))

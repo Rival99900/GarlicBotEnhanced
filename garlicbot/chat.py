@@ -6,18 +6,19 @@ import re
 import sqlite3
 import tempfile
 import time
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
 import discord
 
-from . import ai, config, knowledge
+from . import ai, config, knowledge, queue_monitor
+from .answers import FOOTER, answer_cards, answer_text_only
 from .config import log
 from .members import has_priority, is_staff
-from .prompts import HISTORY_PROMPT, MODLOG_PROMPT, REACT_PROMPT
-from .support import HELP_KEYWORDS_RE
-from .ui import Colors, card, message_text, reply_card, send_card
+from .prompts import DISCORD_STYLE, HISTORY_PROMPT, LANGUAGE_RULE, MODLOG_PROMPT, REACT_PROMPT
+from .support import help_wanted
+from .ui import Colors, bullet_list, card, message_text, reply_card, send_card, subtext
 
 SUMMARY_RE = re.compile(r"\b(summar|recap|report|issues?\s+reported|what.+reported|digest)\b", re.I)
 LEAKED_MARKUP_RE = re.compile(r"</?(?:result|antml:[a-z_]+|function_calls?|invoke)[^>]*>")
@@ -27,56 +28,62 @@ OUTBOUND_WORDS_RE = re.compile(r"\b(ask|tell|message|say to|let .+ know)\b", re.
 _last_react = 0.0
 
 
-def message_chunks(text: str, limit: int = 1900):
-    remaining = text.strip()
-    while len(remaining) > limit:
-        split_at = max(remaining.rfind("\n", 0, limit), remaining.rfind(" ", 0, limit))
-        if split_at < limit // 2:
-            split_at = limit
-        chunk = remaining[:split_at].rstrip()
-        if chunk:
-            yield chunk
-        remaining = remaining[split_at:].lstrip()
-    if remaining:
-        yield remaining
-
-
-def no_answer_card():
+def no_answer_card(question: str = "", guild=None):
+    """No AI provider answered: the closest part of the guide, or where to ask."""
+    help_channel = discord.utils.get(getattr(guild, "text_channels", None) or [], name=config.HELP_CHANNEL)
+    where = f"<#{help_channel.id}>" if help_channel else f"#{config.HELP_CHANNEL}"
+    found = knowledge.search(question)
+    if found:
+        section, lines = found
+        return card(
+            section, *([bullet_list(lines)] if len(lines) > 1 else lines),
+            subtext(f"Straight from the GarlicSaves guide, the AI is busy. Not it? Ask in {where}."),
+            color=Colors.BRAND,
+        )
     return card(
-        "Support temporarily unavailable",
-        "I couldn't get a response from the available AI services. Try again later or ask in #issues-and-help.",
+        "I don't have an answer right now",
+        f"The AI didn't reply this time. Mention me again in a minute, or ask in {where}: people there can help.",
+        subtext("Error codes, Priority and queue questions still work without the AI."),
         color=Colors.MUTED,
     )
 
 
-async def download_images(message: discord.Message) -> list[str]:
-    """Image attachments saved to temporary files for the vision model."""
+@asynccontextmanager
+async def _typing(channel):
+    """Show "GarlicBot is typing" while the AI works. Never blocks an answer."""
+    indicator = None
+    try:
+        indicator = channel.typing()
+        await indicator.__aenter__()
+    except (AttributeError, discord.HTTPException):
+        indicator = None
+    try:
+        yield
+    finally:
+        if indicator is not None:
+            await indicator.__aexit__(None, None, None)
+
+
+async def download_images(message: discord.Message, folder: str) -> list[str]:
+    """Image attachments saved in the folder for the vision model."""
     paths = []
     for attachment in message.attachments:
         content_type = (attachment.content_type or "").split(";")[0].strip()
         suffix = config.IMAGE_CONTENT_TYPES.get(content_type)
         if not suffix or attachment.size > config.MAX_IMAGE_SIZE:
             continue
-        fd, path = tempfile.mkstemp(suffix=suffix, prefix="discord_img_")
+        fd, path = tempfile.mkstemp(suffix=suffix, prefix="discord_img_", dir=folder)
         os.close(fd)
         try:
             await attachment.save(path)
         except (discord.HTTPException, OSError) as exc:
             log.warning("  attachment download failed: %s", exc)
-            _remove(path)
             continue
         paths.append(path)
         log.info("  saved attachment %s (%d bytes)", attachment.filename, attachment.size)
         if len(paths) >= config.MAX_IMAGES:
             break
     return paths
-
-
-def _remove(path: str) -> None:
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
 
 
 async def _channel_today(channel, cutoff) -> list[str]:
@@ -98,7 +105,8 @@ async def _history(message: discord.Message, text: str, bot_user, is_modlog: boo
                 lines.append(message_text(msg).replace("\n", " | ")[:600])
             elif msg.content or (msg.author.id == bot_user.id and (msg.embeds or msg.components)):
                 author = "garlicbot" if msg.author.id == bot_user.id else f"{msg.author.display_name} (<@{msg.author.id}>)"
-                lines.append(f"{author}: {message_text(msg)[:600]}")
+                text_of = message_text(msg).replace(FOOTER, "").strip()
+                lines.append(f"{author}: {text_of[:600]}")
     except discord.HTTPException as exc:
         log.info("  could not read history of #%s: %s", message.channel.name, exc)
 
@@ -155,10 +163,6 @@ async def already_replied(message, bot_user) -> bool:
     return False
 
 
-def answer_card(answer):
-    return card("GarlicBot", discord.utils.escape_mentions(answer), color=Colors.INFO)
-
-
 async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool = False) -> None:
     if not claim_ai_message(bot_user.id, message.id):
         log.info("Skipping duplicate or unclaimed AI message %s", message.id)
@@ -171,54 +175,67 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
         lines.reverse()
         context = "Channel history (oldest first):\n" + "\n".join(lines) + "\n\n"
 
-    image_paths = await download_images(message)
-    base_prompt = MODLOG_PROMPT if is_modlog else HISTORY_PROMPT
-    if image_paths:
-        base_prompt += "The user attached screenshot(s). Examine them and factor what you see into your answer.\n\n"
-    prompt = base_prompt + context + f"{message.author.display_name} (<@{message.author.id}>): {text}\n\ngarlicbot:"
-
-    system_prompt = None if is_modlog else knowledge.knowledge()
-    if not is_modlog and (message.channel.name == config.HELP_CHANNEL or HELP_KEYWORDS_RE.search(text)):
-        system_prompt = (system_prompt or "") + "\n\n" + knowledge.source_context()
-
-    if not is_modlog and has_priority(message.author):
-        system_prompt = (system_prompt or "") + "\n\nThe requesting member already has the Priority queue role. Do not recommend purchasing Priority or ask whether they have it. Provide relevant troubleshooting instead."
-
-    target = _target_channel(message, text)
-    other_mentions = [user for user in message.mentions if user.id != bot_user.id]
-    outbound = bool(target) or bool(other_mentions)
-    if not outbound and is_staff(message.author):
-        outbound = bool(OUTBOUND_WORDS_RE.search(text))
-
+    with tempfile.TemporaryDirectory(prefix="garlicbot_images_") as folder:
+        async with _typing(message.channel):
+            # The AI may only read inside this folder, so it holds nothing else.
+            images = await download_images(message, os.path.realpath(folder))
+            answer = await _ask(message, text, context, images, bot_user, is_modlog)
+    if await already_replied(message, bot_user):
+        return
     try:
-        answer = await ai.claude_call(prompt, system_prompt=system_prompt or None, image_paths=image_paths or None)
-        answer = LEAKED_MARKUP_RE.sub("", answer or "").strip()
-        if not answer:
+        if answer:
+            await _publish(message, text, answer, bot_user)
+        else:
             log.warning("No usable AI answer for message %s", message.id)
-            # No intermediate failure is published. All providers have finished.
-            if not await already_replied(message, bot_user):
-                await reply_card(message, no_answer_card())
-            return
-        if await already_replied(message, bot_user):
-            return
-        destination = target or message.channel
-        chunks = list(message_chunks(answer, limit=3800))
-        if outbound:
-            for chunk in chunks:
-                await send_card(destination, answer_card(chunk))
-            if target and target.id != message.channel.id:
-                await reply_card(message, card("Message sent", f"Sent in {target.mention}", color=Colors.INFO))
-        elif chunks:
-            await reply_card(message, answer_card(chunks[0]))
-            for chunk in chunks[1:]:
-                await send_card(message.channel, answer_card(chunk))
-        log.info("  chat reply in #%s to %s (dest=#%s)", message.channel.name,
-                 message.author.display_name, destination.name)
+            await reply_card(message, no_answer_card(text, message.guild))
     except discord.HTTPException as exc:
         log.warning("chat reply failed: %s", exc)
-    finally:
-        for path in image_paths:
-            _remove(path)
+
+
+async def _ask(message, text, context, images, bot_user, is_modlog) -> str:
+    base_prompt = (MODLOG_PROMPT if is_modlog else HISTORY_PROMPT) + DISCORD_STYLE
+    if images:
+        base_prompt += "The user attached screenshot(s). Examine them and factor what you see into your answer.\n\n"
+    prompt = base_prompt + context + f"{message.author.display_name} (<@{message.author.id}>): {text}\n\n{LANGUAGE_RULE}\n\ngarlicbot:"
+
+    # Notes about this question come first: a very long context is cut at the end.
+    system = []
+    if not is_modlog:
+        if has_priority(message.author):
+            system.append("The requesting member already has the Priority queue role. Do not recommend purchasing "
+                          "Priority or ask whether they have it. Provide relevant troubleshooting instead.")
+        if live := queue_monitor.status_location(message.guild):
+            system.append(f"The live queue is posted in {live[0]}. Write that channel exactly like this when you "
+                          "point to it. You do not have the current numbers yourself.")
+        system.append(knowledge.knowledge())
+        if message.channel.name == config.HELP_CHANNEL or help_wanted(text):
+            system.append(knowledge.source_context())
+    system_prompt = "\n\n".join(part for part in system if part)
+
+    answer = await ai.claude_call(prompt, system_prompt=system_prompt or None, image_paths=images or None)
+    return LEAKED_MARKUP_RE.sub("", answer or "").strip()
+
+
+async def _publish(message, text, answer, bot_user) -> None:
+    """Reply to the member, or post for staff who asked to tell someone something."""
+    target = _target_channel(message, text)
+    others = [user for user in message.mentions if user.id != bot_user.id]
+    outbound = is_staff(message.author) and bool(target or others or OUTBOUND_WORDS_RE.search(text))
+    destination = target or message.channel
+    if outbound:
+        # Only the people the staff member mentioned are notified, never a role or @everyone.
+        pings = discord.AllowedMentions(everyone=False, roles=False, users=others, replied_user=False)
+        for view in answer_text_only(answer):
+            await send_card(destination, view, allowed_mentions=pings)
+        if target and target.id != message.channel.id:
+            await reply_card(message, card("Message sent", f"Posted in {target.mention}.", color=Colors.OK))
+    else:
+        first, *rest = answer_cards(answer)
+        await reply_card(message, first)
+        for view in rest:
+            await send_card(message.channel, view)
+    log.info("  chat reply in #%s to %s (dest=#%s)", message.channel.name,
+             message.author.display_name, destination.name)
 
 
 def react_ready(text: str, chance: float, roll: float) -> bool:
@@ -227,7 +244,7 @@ def react_ready(text: str, chance: float, roll: float) -> bool:
 
 async def maybe_react(message: discord.Message, text: str) -> None:
     global _last_react
-    raw = await ai.claude_call(REACT_PROMPT + text)
+    raw = await ai.claude_call(REACT_PROMPT + text, lane="background")
     emoji = (raw or "").strip()
     if not emoji or "skip" in emoji.lower() or len(emoji) > 4:
         return

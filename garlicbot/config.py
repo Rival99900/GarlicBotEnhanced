@@ -44,6 +44,8 @@ OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 OLLAMA_MODEL = "qwen3:8b"
 OLLAMA_CONTEXT_LIMIT = 400_000
 
+AI_DEADLINE = _env_int("GARLICBOT_AI_DEADLINE", 150)  # seconds for all providers together
+
 # Server layout
 LOG_CHANNEL_NAME = "mod-log"
 HELP_CHANNEL = "issues-and-help"
@@ -76,10 +78,14 @@ LOG_FILE = os.path.expanduser(os.environ.get("GARLICBOT_LOG_FILE", "~/.garlic_di
 # Links
 SITE_URL = "https://garlicsaves.com"
 STATUS_URL = f"{SITE_URL}/api/v1/stats"
+STATS_PAGE_URL = f"{SITE_URL}/stats"
 PRIORITY_URL = f"{SITE_URL}/donate/priority"
 ERROR_LOOKUP_URL = f"{SITE_URL}/tools/error-lookup"
 ERROR_SEARCH_API = f"{SITE_URL}/tools/api/error-search"
 RELEASES_URL = "https://github.com/earthonion/GarlicTransfer/releases/latest"
+
+# Only links to these sites (and their subdomains) become buttons in AI answers.
+TRUSTED_LINK_HOSTS = ("garlicsaves.com", "etawen.dev", "earthonion.com", "github.com")
 
 # GarlicSaves takes up to 500 waiting jobs in its free queue.
 FREE_QUEUE_LIMIT = 500

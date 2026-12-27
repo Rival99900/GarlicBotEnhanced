@@ -51,10 +51,10 @@ DEFAULTS = {
     "payment_message": "There is currently no confirmed reopening date for the free queue.",
     "payment_color": "#5865F2",
     "payment_button": "Live stats",
-    "payment_url": config.STATUS_URL,
+    "payment_url": config.STATS_PAGE_URL,
     "payment_triggers": ["not available in my country", "payment was declined", "payment declined", "payment method not supported", "unsupported payment method", "cannot afford priority", "can't afford priority"],
     "notice_stats_button": "Live stats",
-    "notice_stats_url": config.STATUS_URL,
+    "notice_stats_url": config.STATS_PAGE_URL,
     "reopening_color": "#5865F2",
     "reopening_button": "Get Priority",
     "reopening_url": config.PRIORITY_URL,
@@ -78,7 +78,7 @@ DEFAULTS = {
     "queue_message": "",
     "queue_color": "#57F287",
     "queue_button": "Live stats",
-    "queue_url": config.STATUS_URL,
+    "queue_url": config.STATS_PAGE_URL,
     "queue_priority_button": "Get Priority",
     "queue_priority_url": config.PRIORITY_URL,
     "queue_outage_title": f"[GarlicSaves]({config.SITE_URL}) may be having issues",
@@ -122,6 +122,9 @@ def load():
                     if data.get(key) in old_values:
                         data[key] = DEFAULTS[key]
                 data["layout_version"] = 2
+            for field in ("payment_url", "notice_stats_url", "queue_url"):
+                if data.get(field) == config.STATUS_URL:  # raw JSON, not a page
+                    data[field] = DEFAULTS[field]
             if data.get("reopening_title") == "Free Queue - Reopening":
                 data["reopening_title"] = DEFAULTS["reopening_title"]
             if data.get("reopening_message") == ("There is currently no confirmed date for the free queue to return.\n"
@@ -448,7 +451,7 @@ def priority_availability_card(result):
     metrics = (f"⭐ **Priority jobs queued:** {count_label(stats, 'priority_queued')}\n"
                f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}")
     return card("GarlicSaves - Priority Queue", priority + "\n" + free_label,
-                metrics, message, color=color, links=[Link("Live stats", config.STATUS_URL, "📊")])
+                metrics, message, color=color, links=[Link("Live stats", config.STATS_PAGE_URL, "📊")])
 
 
 def payment_card(settings, result=None):
@@ -551,7 +554,7 @@ async def respond(message, text):
     elif result.ok and result.stats.get("free_queue_closed") is not False:
         await send_once(message, card("Queue status unavailable",
                                        "GarlicSaves responded, but free queue availability could not be confirmed.",
-                                       color=Colors.WARN, links=[Link("Live stats", config.STATUS_URL)]),
+                                       color=Colors.WARN, links=[Link("Live stats", config.STATS_PAGE_URL)]),
                          "unknown", settings, now)
     else:
         await send_once(message, status_card(result), "status", settings, now)

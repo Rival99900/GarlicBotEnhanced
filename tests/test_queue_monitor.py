@@ -10,7 +10,7 @@ import discord
 
 from garlicbot import queue_monitor, tickets
 from garlicbot.status import StatusResult
-from garlicbot.ui import view_text
+from garlicbot.ui import Colors, view_color, view_links, view_text
 
 
 class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
@@ -71,23 +71,96 @@ class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["canary"]["results"]["encrypt"]["ok"])
         self.assertEqual(state["canary"]["results"]["encrypt"]["error"], "test failure")
 
+    STATS = {
+        "free_queued": 1131, "free_running": 27, "free_queue_closed": False,
+        "priority_queued": 2, "priority_running": 1, "workers_online": 8,
+        "stats": {"save_submissions_per_min": 152.4, "ppr_submissions_per_min": 20},
+    }
+
     def test_monitor_card_shows_queues_and_operation_times(self):
-        state = {"canary": {"results": {
-            "encrypt": {"ok": True, "seconds": 1.25, "at": datetime.now(timezone.utc).isoformat()},
-            "decrypt": {"ok": False, "at": datetime.now(timezone.utc).isoformat()},
-        }}}
-        result = StatusResult(True, 0.2, 200, {
-            "free_queued": 12,
-            "priority_queued": 2,
-            "workers_online": 8,
-            "stats": {"save_submissions_per_min": 10, "ppr_submissions_per_min": 20},
-        })
-        text = view_text(queue_monitor.monitor_card(result, state))
-        self.assertIn("Free queue:** 12", text)
-        self.assertIn("Priority queue:** 2", text)
-        self.assertIn("Encrypt:** 1.25s", text)
-        self.assertIn("Decrypt:** failed", text)
-        self.assertIn("Resign:** waiting for first test", text)
+        now = datetime.now(timezone.utc).isoformat()
+        state = {"canary": {
+            "results": {"encrypt": {"ok": True, "seconds": 1.25, "at": now}, "decrypt": {"ok": False, "at": now}},
+            "history": {"encrypt": [1.0, 1.0, 1.25]},
+        }}
+        view = queue_monitor.monitor_card(StatusResult(True, 0.2, 200, self.STATS), state, now=1000)
+        text = view_text(view)
+        self.assertIn("Updated <t:1000:R>", text)
+        self.assertIn("🟡 Free queue · Busy\n**1,131** waiting · **27** running", text)
+        self.assertIn("Priority queue · Open\n**2** waiting · **1** running", text)
+        self.assertIn("🟢 **Encrypt** · `1.25s` · avg `1.08s`", text)
+        self.assertIn("🔴 **Decrypt** · failed", text)
+        self.assertIn("⚪ **Resign** · not tested yet", text)
+        self.assertIn("**152** saves per minute", text)
+        self.assertEqual(view_links(view), ["https://garlicsaves.com/stats", "https://garlicsaves.com/donate/priority"])
+        self.assertLess(view.total_children_count, 40)
+
+    def test_null_and_missing_numbers_never_show_none(self):
+        for stats in ({"free_queued": None, "priority_queued": None, "stats": None}, {}):
+            text = view_text(queue_monitor.monitor_card(StatusResult(True, 0.2, 200, stats), {}))
+            self.assertNotIn("None", text)
+            self.assertIn("⚪ Free queue · Unknown\n**—** waiting", text)
+
+    def test_closed_queue_is_red_and_shows_when_it_reopens(self):
+        stats = dict(self.STATS, free_queue_closed=True, free_queue_reopen_in=600)
+        view = queue_monitor.monitor_card(StatusResult(True, 0.2, 200, stats), {})
+        self.assertIn("🔴 Free queue · Closed", view_text(view))
+        self.assertRegex(view_text(view), r"Reopens <t:\d+:R>")
+        self.assertEqual(view_color(view), Colors.ERROR)
+
+    def test_outage_card(self):
+        self.assertIn("HTTP 502", view_text(queue_monitor.monitor_card(StatusResult(False, 1, 502), {})))
+        self.assertIn("can't be reached", view_text(queue_monitor.monitor_card(StatusResult(False, 15), {})))
+
+    def test_canary_lines_are_hidden_when_canaries_are_off(self):
+        result = StatusResult(True, 0.2, 200, self.STATS)
+        with patch.object(queue_monitor.config, "QUEUE_CANARY_ENABLED", False):
+            self.assertNotIn("Test saves", view_text(queue_monitor.monitor_card(result, {})))
+        with patch.object(queue_monitor.config, "QUEUE_CANARY_ENABLED", True):
+            self.assertIn("Test saves", view_text(queue_monitor.monitor_card(result, {})))
+
+    def test_slow_operation_is_marked(self):
+        latest = {"ok": True, "seconds": 40.0}
+        self.assertTrue(queue_monitor.operation_line("resign", latest, [1, 1, 1, 40]).endswith("slow"))
+        self.assertNotIn("slow", queue_monitor.operation_line("resign", {"ok": True, "seconds": 1.0}, [1, 1, 1]))
+
+    async def test_canaries_run_once_whatever_the_number_of_servers(self):
+        messages = [SimpleNamespace(edit=AsyncMock()) for _ in range(3)]
+        guilds = [SimpleNamespace(name=str(index)) for index in range(3)]
+        with patch.object(queue_monitor.config, "QUEUE_CANARY_ENABLED", True), \
+                patch.object(queue_monitor, "fetch_status", AsyncMock(return_value=StatusResult(True, 0.2, 200, self.STATS))), \
+                patch.object(queue_monitor, "ensure_status_message",
+                             AsyncMock(side_effect=[(None, message) for message in messages * 2])), \
+                patch.object(queue_monitor, "run_next_canary", AsyncMock()) as canary:
+            await queue_monitor.refresh(guilds)
+        canary.assert_awaited_once()
+        for message in messages:
+            self.assertEqual(message.edit.await_count, 2)
+
+    async def test_refresh_button_updates_then_waits(self):
+        queue_monitor._manual_refresh.clear()
+        interaction = SimpleNamespace(
+            message=SimpleNamespace(id=5), edit_original_response=AsyncMock(),
+            response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()))
+        with patch.object(queue_monitor, "fetch_status", AsyncMock(return_value=StatusResult(True, 0.2, 200, self.STATS))):
+            await queue_monitor.refresh_from_button(interaction)
+            await queue_monitor.refresh_from_button(interaction)
+        interaction.edit_original_response.assert_awaited_once()
+        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+
+    def test_refresh_button_survives_a_restart(self):
+        view = queue_monitor.monitor_controls()
+        self.assertTrue(view.is_persistent())
+
+    def test_location_links_to_the_live_message(self):
+        guild = SimpleNamespace(id=1, text_channels=[SimpleNamespace(id=123, name="queue-status")])
+        queue_monitor.save_state({"guilds": {"1": {"channel_id": "123", "message_id": "456"}}})
+        with patch.object(queue_monitor.config, "QUEUE_MONITOR_ENABLED", False):
+            self.assertIsNone(queue_monitor.status_location(guild))
+        with patch.object(queue_monitor.config, "QUEUE_MONITOR_ENABLED", True):
+            self.assertEqual(queue_monitor.status_location(guild),
+                             ("<#123>", "https://discord.com/channels/1/123/456"))
+            self.assertIsNone(queue_monitor.status_location(SimpleNamespace(id=1, text_channels=[])))
 
 
 class ForumCleanupTests(unittest.IsolatedAsyncioTestCase):

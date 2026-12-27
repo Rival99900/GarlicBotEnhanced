@@ -91,7 +91,7 @@ def parse_verdict(raw: str | None) -> dict:
 
 
 async def check(text: str) -> dict:
-    return parse_verdict(await ai.claude_call(MODERATION_PROMPT + text, allow_ollama=False))
+    return parse_verdict(await ai.claude_call(MODERATION_PROMPT + text, allow_ollama=False, lane="background"))
 
 
 def is_near_miss(thinking: str) -> bool:

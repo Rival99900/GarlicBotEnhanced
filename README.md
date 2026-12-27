@@ -1,126 +1,205 @@
-# GarlicBot
+# 🧄 GarlicBot
 
-Discord moderation and support bot for the GarlicSaves community.
+Discord moderation and support bot for the [GarlicSaves](https://garlicsaves.com) community.
 
-Every message the bot writes itself (server status, error codes, tickets,
-mod-log, DMs, welcome) is a [Components V2](https://discord.com/developers/docs/components/reference)
-card: a coloured container with a title, separators and link buttons. AI chat
-answers stay plain text.
+- **Support**: PlayStation and GarlicTransfer error codes, Priority, network setup, tickets
+- **AI answers** in the language of the question, formatted for Discord
+- **Live queue** in one channel, updated every five minutes
+- **Moderation** with a mod-log, plus `/addemoji` and private save jobs
 
-## Configuration
+Every message is a [Components V2](https://discord.com/developers/docs/components/reference) card that reads well on PC and on a phone.
 
-Set credentials in the process environment or in a local `.env` file loaded by your service manager. Never commit them.
+## Quick start
 
-```bash
-export DISCORD_BOT_TOKEN=...
-export GEMINI_API_KEY=...
-```
-
-Optional:
-
-```bash
-export KIMI_BIN="kimi"
-export CLAUDE_BIN="claude"
-export GARLICBOT_WELCOME_CHANNEL_ID=...        # default: the GarlicSaves welcome channel
-export GARLICBOT_MODDED_OUTFITS_CHANNEL_ID=... # default: the GarlicSaves modded-outfits forum
-export GARLICBOT_TICKET_STATE=~/.garlic_ticket_state.json
-export GARLICBOT_LOG_FILE=~/.garlic_discord_mod.log
-```
-
-The optional `garlicbot-source-context.md` file is intentionally ignored. Do not add internal source code, private credentials, API keys, customer data, or private infrastructure details to it.
-It can sit in `data/` or, as before, next to `garlic_discord_mod.py`.
-
-PlayStation error codes (`CE-…`, `NW-…`, `0x80…`, `SCE_…`) are looked up live with
-the search behind the [GarlicSaves error lookup](https://garlicsaves.com/tools/error-lookup)
-(`/tools/api/error-search`), so the bot shows the same result as the site. Answers
-are cached for an hour. The optional local database `error_codes.json` (in `data/` or
-next to `garlic_discord_mod.py`) is only used when GarlicSaves can't be reached.
-
-## Run
-
-Requires Python 3.10 or newer and discord.py 2.6 or newer (Components V2).
+Python 3.10 or newer.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install aiohttp 'discord.py>=2.6,<3'
-.venv/bin/python -m garlicbot          # or: .venv/bin/python garlic_discord_mod.py
+.venv/bin/pip install aiohttp 'discord.py>=2.7,<3'
+export DISCORD_BOT_TOKEN=...
+.venv/bin/python -m garlicbot
 ```
 
-## Layout
+`garlic_discord_mod.py` starts the same bot and is kept for existing service files.
+Turn on the **Message Content** and **Server Members** intents in the Discord developer portal.
+
+> [!IMPORTANT]
+> Keep tokens and keys in the service environment or in files outside the checkout. Never commit them.
+
+## Commands
+
+| Command | Where | Who | What it does |
+|---|---|---|---|
+| `/help` | anywhere | everyone | Lists the public commands |
+| `/priority` | anywhere | everyone | Priority plans and link |
+| `/error` | anywhere | everyone | Meaning of a `CE-`, `NW-`, `0x80…`, `SCE_…` or `GT-…` code |
+| `/addemoji` | server | Create Expressions | Adds up to 50 emojis at once |
+| `/free-save` | DM | everyone | Private save jobs, off by default |
+| `/manage`, `/cards`, `/autoresponse` | DM | owner, editors | Edit cards, triggers and access |
+| `/queue_message` | DM | owner, editors | Text shown when the free queue is closed |
+| `/gt_errors` | DM | owner, editors | Edit GarlicTransfer iOS error messages |
+| `/ai_status` | DM | owner, editors | Health of each AI provider |
+
+Members can also mention the bot: `@GarlicBot queue` points to the live queue, `@GarlicBot CE-112069-9` explains a code, and anything else goes to the AI.
+
+## Features
+
+### 📊 Live queue
+
+One message in `#queue-status` shows both queues, test save times, workers and rates. The bot creates the channel if it is missing.
+
+- `GARLICBOT_QUEUE_MONITOR=1` turns it on.
+- `GARLICBOT_QUEUE_CANARY=1` also times a real encrypt, decrypt and resign job at each refresh. It needs a worker key and a test save.
+- The **Refresh** button updates the numbers for everyone, at most once every 20 seconds.
+
+See [`poc/70-queue-monitor.conf`](poc/70-queue-monitor.conf) for a systemd example.
+
+### 🤖 AI answers
+
+Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallback, Kimi, Ollama. If none does, the bot quotes the closest part of the public guide.
+
+- Answers use the language of the message.
+- Chat and moderation wait in separate lanes, so moderation never delays a question.
+- Claude runs with its tools off. For a screenshot it can only read the folder that holds it.
+
+### 😀 `/addemoji`
+
+Paste emojis or Discord emoji links, separated by spaces, static and animated together:
 
 ```
-garlic_discord_mod.py   entry point kept for existing service files
+<:name:id> <a:name:id> https://cdn.discordapp.com/emojis/ID.gif?size=48 [name](https://cdn.discordapp.com/emojis/ID.webp)
+```
+
+A private preview sorts them in **Static** and **Animated** tabs before anything is added. The member and the bot both need **Create Expressions**. Names already used and full slots are skipped, and if Discord limits the server the rest is given back ready to paste.
+
+### 🔐 `/free-save`
+
+Decrypt, encrypt, resign and reregion in the bot's DMs: one job at a time, five per member every 24 hours. Files are not written to disk, and a refused job does not count.
+
+It stays off until `GARLICBOT_FREE_SAVE=1` and a GarlicSaves key are set. See [`poc/71-free-save.conf`](poc/71-free-save.conf).
+
+### 🎫 Tickets
+
+A member without a role who writes in `#issues-and-help` gets a ticket thread with a category menu and a **Close ticket** button. A number, a category name or `!close` works too. Inactive tickets are archived after 24 hours (queue questions) or 48 hours.
+
+`GARLICBOT_FORUM_CLEANUP=1` also archives forum posts without activity for `GARLICBOT_FORUM_INACTIVE_DAYS` days.
+
+### 🧯 Error codes
+
+PlayStation codes are looked up live with the [GarlicSaves error lookup](https://garlicsaves.com/tools/error-lookup) and cached for an hour. A local `error_codes.json` is only used when the site can't be reached.
+
+`GT-…` codes come from the [GarlicTransfer iOS catalogue](https://github.com/jxz4y/GarlicTransfer-iOS/blob/a13b96d7c8866bf51064f47f617d2b6ecec2100e/App/Resources/DiagnosticCatalog.json), with plain-language text in `data/gt_display_guidance.json`.
+
+## Configuration
+
+Only `DISCORD_BOT_TOKEN` is required.
+
+<details>
+<summary><b>AI</b></summary>
+
+| Variable | Default | |
+|---|---|---|
+| `CLAUDE_BIN` | `claude` | Claude CLI, needs the `--tools` option |
+| `GEMINI_API_KEY` | none | Gemini is skipped without it |
+| `KIMI_BIN` | `kimi` | Kimi CLI |
+| `GARLICBOT_AI_DEADLINE` | `150` | Seconds for all providers together |
+| `GARLICBOT_AI_CLAIMS_FILE` | `~/.garlicbot_ai_claims.sqlite3` | Prevents two processes from answering twice |
+
+</details>
+
+<details>
+<summary><b>Server</b></summary>
+
+| Variable | Default | |
+|---|---|---|
+| `GARLICBOT_WELCOME_CHANNEL_ID` | GarlicSaves channel | Welcome messages |
+| `GARLICBOT_MODDED_OUTFITS_CHANNEL_ID` | GarlicSaves forum | Posts need a screenshot |
+| `GARLICBOT_MOD_REQUEST_BOTS` | none | Bot IDs allowed to ask for a mute |
+| `GARLICBOT_FORUM_CLEANUP` | `0` | Archive inactive forum posts |
+| `GARLICBOT_FORUM_CLEANUP_CHANNELS` | `troublesome-saves` | Forum names, separated by commas |
+| `GARLICBOT_FORUM_CLEANUP_CHANNEL_IDS` | GarlicSaves forum | Forum IDs, separated by commas |
+| `GARLICBOT_FORUM_INACTIVE_DAYS` | `7` | |
+
+</details>
+
+<details>
+<summary><b>Live queue and free saves</b></summary>
+
+| Variable | Default | |
+|---|---|---|
+| `GARLICBOT_QUEUE_MONITOR` | `0` | Live queue message |
+| `GARLICBOT_STATUS_CHANNEL_NAME` | `queue-status` | Its channel |
+| `GARLICBOT_QUEUE_MONITOR_STATE` | `~/.garlic_queue_monitor.json` | Its state |
+| `GARLICBOT_QUEUE_CANARY` | `0` | Timed test saves |
+| `GARLICBOT_CANARY_KEY_FILE`, `…_SAVE_FILE`, `…_ENCRYPTED_FILE` | see `queue_monitor.py` | Key and test files |
+| `GARLICBOT_FREE_SAVE` | `0` | `/free-save` |
+| `GARLICBOT_FREE_SAVE_KEY_FILE` | `~/.garlicbot_free_save.key` | GarlicSaves key |
+| `GARLICBOT_FREE_SAVE_INSTALLATION_ID` | none | Stable UUID of this deployment |
+| `GARLICBOT_FREE_SAVE_USAGE_FILE` | `~/.garlicbot_free_save.sqlite3` | Daily limits |
+
+</details>
+
+<details>
+<summary><b>Owners and saved files</b></summary>
+
+| Variable | Default | |
+|---|---|---|
+| `GARLICBOT_PRIMARY_OWNER_ID` | first ID of the next line | Owner, the only one who can add editors |
+| `GT_DIAGNOSTICS_OWNER_IDS` | none | IDs that can edit iOS diagnostics |
+| `GT_DIAGNOSTICS_OVERRIDES` | `~/.config/garlicbot/gt-error-overrides.json` | Edited iOS messages |
+| `GARLICBOT_AUTORESPONSE_FILE` | `~/.garlicbot_autoresponse.json` | Edited cards and triggers |
+| `GARLICBOT_QUEUE_MESSAGE_FILE` | `~/.garlicbot_queue_message.txt` | Closed queue text |
+| `GARLICBOT_TICKET_STATE` | `~/.garlic_ticket_state.json` | Open tickets |
+| `GARLICBOT_LOG_FILE` | `~/.garlic_discord_mod.log` | |
+
+Keep these files on a persistent volume and run one bot process per set of files.
+
+</details>
+
+### Editing cards
+
+Open `/cards` or `/manage` in a DM with the bot, pick a card, edit a field, preview it, then save or reset. The same settings are available with `/autoresponse edit`, `list`, `test` and `preview`. Notices about a closed queue are only sent when GarlicSaves reports it as closed.
+
+`/gt_errors` works the same way for iOS codes. Bundled codes can be edited and reset, custom `GT-` codes can also be deleted.
+
+### Private files
+
+`garlicbot-source-context.md` and `error_codes.json` are optional and not in the repository. Put them in `data/` or next to `garlic_discord_mod.py`. The AI reads the first one, so it must not contain credentials, customer data or infrastructure details.
+
+## Project layout
+
+```
 garlicbot/
-  bot.py                Discord client, events and the message router
-  config.py             settings, channel IDs, links, limits
-  ui.py                 Components V2 card builder (colours, separators, buttons)
-  ai.py                 Claude CLI, Gemini, Kimi and Ollama providers
-  prompts.py            prompts sent to the AI
-  moderation.py         verdict parsing, punishments, mod-log and DM cards
-  chat.py               AI answers to mentions, reactions
-  support.py            canned answers (priority, network setup, downloads…)
-  status.py             GarlicSaves status card (/api/v1/stats)
-  playstation_errors.py CE-/NW-/0x80… codes
-  tickets.py            #issues-and-help tickets (menu + Close button)
-  gt_diagnostics.py     GarlicTransfer iOS catalogue and overrides
-  gt_discord.py         GT-… lookups and the maintainer slash commands
-  knowledge.py          knowledge base and source context loading
-data/
-  garlicbot-knowledge.md
-  gt_error_codes.json
-  gt_display_guidance.json
+  bot.py                 Discord client, slash commands, message routing
+  config.py              settings, links, limits
+  ui.py                  card builder
+  chat.py  answers.py    AI replies and their formatting
+  ai.py  prompts.py      providers and prompts
+  knowledge.py           guide loading and search
+  queue_monitor.py       live queue channel
+  status.py              GarlicSaves statistics
+  autoresponse.py        automatic queue answers
+  response_editor.py     private card editor
+  support.py             fixed answers
+  emoji_import.py        /addemoji
+  free_save.py           /free-save
+  moderation.py  members.py  tickets.py
+  playstation_errors.py  gt_diagnostics.py  gt_discord.py
+data/                    public guide and error catalogues
+poc/                     systemd examples
 tests/
 ```
-
-## Tickets
-
-A member without a role who writes in `#issues-and-help` gets a ticket thread.
-The ticket card has a category menu and a **Close ticket** button. Replying with
-a number, a category name or `!close` works too. The menu and the button keep
-working after a restart. Inactive tickets are archived after 24 h (queue info)
-or 48 h.
-
-## GarlicTransfer iOS diagnostics
-
-Mention GarlicBot with a code, such as `@garlicbot GT-AUTH-001`, or reply to a
-message containing the code with a GarlicBot mention. The bundled catalogue
-comes from [GarlicTransfer iOS at a13b96d](https://github.com/jxz4y/GarlicTransfer-iOS/blob/a13b96d7c8866bf51064f47f617d2b6ecec2100e/App/Resources/DiagnosticCatalog.json).
-
-Discord uses separately written, plain-language guidance in `data/gt_display_guidance.json`. The original iOS catalogue remains unchanged. Local maintainer overrides take precedence over this guidance.
-
-Set `GT_DIAGNOSTICS_OWNER_IDS` in the bot service environment to a
-comma-separated list of authorized Discord user IDs to register the editor.
-Open /gt_errors in a direct message with the bot. Select a code, edit the
-title and description, preview the unsaved draft with Test response, then
-save or discard it. Reset requires confirmation. Every interaction checks
-the configured IDs. Type an exact GT code in a bot DM to test the currently
-saved response. Public and DM lookups use the same Components V2 renderer.
-Existing field overrides are retained and combined until a new description
-is explicitly saved. Reset restores the original wording. Add error creates a custom GT code with a fixed GT- prefix, title, description and Error/Warning dropdown. Preview before saving. Delete error is available only for custom codes and requires confirmation. Custom codes and edits persist in the same override file; bundled codes cannot be deleted. The picker paginates beyond 25 codes. Custom codes are bot lookups only until the iOS app is updated to emit them.
-
-Set `GT_DIAGNOSTICS_OVERRIDES` to a writable file on a persistent volume outside
-the checkout, or persist the default `~/.config/garlicbot/gt-error-overrides.json`.
-Run one bot process per override file. Invalid overrides on startup fall back
-to the bundled guidance. A rejected reload leaves the active guidance in place.
-The regular GarlicBot log records the editor's user ID, action and result,
-along with the code and field for successful changes where applicable.
-Edited text is omitted from the audit entries.
 
 ## Tests
 
 ```bash
+pip install ruff
 ruff check .
 python -m unittest discover -s tests -v
 ```
 
-The same checks run in GitHub Actions on Python 3.10 and 3.13.
+GitHub Actions runs both on every pull request, with Python 3.10, 3.12 and 3.14. No token or network access is needed.
 
-## Automatic responses
+## License
 
-Owner IDs use the existing GT_DIAGNOSTICS_OWNER_IDS configuration. Use /autoresponse edit (field: triggers, value: comma-separated phrases), list, test and preview. Other editable fields: enabled, title, message, color, button, url, cooldown, context_matching (true/false). Context matching recognizes natural variations of service and free queue questions, including with existing custom triggers. Disable it to match only the editable phrase list. Cooldowns apply per channel, member and question category. The automatic closure response requires a live closed-queue flag. Settings are persisted at GARLICBOT_AUTORESPONSE_FILE (default ~/.garlicbot_autoresponse.json).
-
-Automatic closure notices alternate between two designs. Edit the first using title, message, color, button and url, and the second using the same fields prefixed with variant2_. Use variant2_enabled to disable the second. Preview either using /autoresponse preview variant:1 or variant:2. Notices require a successful live stats response and explicit closed flag; unknown status never promotes Priority.
-
-### Private card editor
-
-Set GARLICBOT_PRIMARY_OWNER_ID to the primary owner's Discord user ID before starting the bot. If unset, the first ID in GT_DIAGNOSTICS_OWNER_IDS is used. No delegated editors have access initially. In a bot DM, open /autoresponse manage, choose a card and field, then use Edit, Reset field or Preview. The primary owner can add and remove editor IDs through the panel or /autoresponse access. Delegated editors can edit cards but cannot change access. Existing diagnostics permissions remain separate. Persist the automatic response settings file across restarts. The primary owner is configured externally and cannot be removed from Discord.
+[GPL-3.0](LICENSE)

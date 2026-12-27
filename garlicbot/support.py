@@ -38,6 +38,15 @@ PRIORITY_ONLY_RE = re.compile(
     r"(?:\s+(?:link|plan|plans|info))?(?:\s+(?:pls|plz|please))?\s*[?!.]*$",
     re.I,
 )
+QUEUE_QUESTION_RE = re.compile(
+    r"(?:(?:hey|yo|bro|pls|plz|please)\s+)*"
+    r"(?:(?:what(?:'s|s|\s+is)|how(?:'s|s|\s+is)|how\s+(?:long|big|full|busy)\s+is|show(?:\s+me)?|check|see|"
+    r"where(?:'s|s|\s+is)|is)\s+)?"
+    r"(?:(?:the|current|live|free|garlic\s*saves)\s+)*"
+    r"(?:queue|que|status|(?:server|queue|que)\s+(?:status|state|length|size|time|times)|wait(?:ing)?\s+times?)"
+    r"(?:\s+(?:like|now|right\s+now|today|open|up|long|busy|full|at|looking|status|pls|plz|please))*\s*[?!.]*",
+    re.I,
+)
 INVALID_API_RE = re.compile(r"\binvalid\s+api\b", re.I)
 NETWORK_SETUP_RE = re.compile(
     r"private mode|network setup|network discovery|can.?t find (?:my |the )?ps5|ps5 not found|discovery failed", re.I)
@@ -71,9 +80,35 @@ def without_mentions(text: str) -> str:
     return " ".join(MENTION_RE.sub(" ", text).split())
 
 
+# Words that are common in English and do not exist in other big languages ("no", "me" or "was" do).
+ENGLISH_WORDS = frozenset("""
+the and but is are were been i'm you your my we it it's this that these those of for with from by if yes
+do does did don't can can't could would should have has had what when where which who why how there here just
+get got now then than some any out up down please thanks hey they them she he his her about into want need know
+""".split())
+
+
+def maybe_not_english(text: str) -> bool:
+    """A sentence without a single everyday English word, in any language or script."""
+    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", without_mentions(text).lower().replace("’", "'"))
+    letters = sum(len(word) for word in words)
+    # Chinese, Japanese and Thai write a whole sentence as one word.
+    return (len(words) >= 3 or letters >= 5 and not text.isascii()) and not ENGLISH_WORDS.intersection(words)
+
+
+def help_wanted(text: str) -> bool:
+    """Keywords only exist in English, so other languages always count as a help question."""
+    return bool(HELP_KEYWORDS_RE.search(text)) or maybe_not_english(text)
+
+
 def priority_question(text: str) -> bool:
     """A short message that only asks about Priority ("priority", "what is priority queue?")."""
     return bool(PRIORITY_ONLY_RE.match(without_mentions(text)))
+
+
+def queue_question(text: str) -> bool:
+    """A short message that only asks for the queue ("queue", "how long is the queue?")."""
+    return bool(QUEUE_QUESTION_RE.fullmatch(without_mentions(text)))
 
 
 def priority_role_question(text: str) -> bool:

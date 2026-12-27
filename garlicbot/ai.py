@@ -1,5 +1,8 @@
 """AI providers: Claude CLI first, then Gemini, then local fallbacks.
 
+Chat answers and background checks (moderation, reactions) wait in separate
+lanes, so a busy channel being moderated never makes a question fail.
+
 Every call returns the answer text or None. Failures are logged and never
 raised, so a provider outage only means "no answer" for the caller.
 """
@@ -15,6 +18,7 @@ from collections import Counter
 import aiohttp
 
 from .config import (
+    AI_DEADLINE,
     CLAUDE_BIN,
     CLAUDE_MODEL,
     GEMINI_FALLBACK_MODEL,
@@ -174,26 +178,37 @@ async def kimi_cli_call(prompt, system_prompt=None):
         return None
 
 
+# Linux refuses a single argument of 128 KiB or more, counted in bytes.
+CLI_ARGUMENT_LIMIT = 120_000
+
+
 async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
+    """Claude Code in print mode, with every tool off.
+
+    The prompt holds text written by any member of the server, so the CLI must
+    never be able to run a command. With images only Read is available, and it
+    runs in the folder of those images: reading anything else needs a
+    permission that print mode cannot give.
+    """
     proc = None
     try:
-        cmd = [CLAUDE_BIN, "-p", "--model", CLAUDE_MODEL]
+        cmd = [CLAUDE_BIN, "-p", "--model", CLAUDE_MODEL, "--strict-mcp-config",
+               "--tools", "Read" if image_paths else ""]
         if system_prompt:
-            cmd.extend(["--system-prompt", system_prompt])
+            cmd.extend(["--system-prompt", _utf8_truncate(system_prompt, CLI_ARGUMENT_LIMIT)])
         if image_paths:
-            cmd.extend(["--allowedTools", "Read", "--permission-mode", "bypassPermissions"])
             img_lines = "\n".join(f"Read the image at {p}" for p in image_paths)
             prompt = f"{img_lines}\n\n{prompt}"
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            cwd="/tmp",
+            stderr=asyncio.subprocess.PIPE,
+            cwd=os.path.dirname(image_paths[0]) if image_paths else tempfile.gettempdir(),
         )
-        out, _ = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=90)
+        out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=90)
         if proc.returncode != 0:
-            log.warning("claude exit=%d", proc.returncode)
+            log.warning("claude exit=%d: %s", proc.returncode, (err or out).decode(errors="replace").strip()[-500:])
             return None
         return out.decode(errors="replace").strip() or None
     except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
@@ -222,8 +237,10 @@ def usable_answer(result):
 # Process-local aggregate health; no prompts, user IDs or credentials are retained.
 provider_health = {}
 ai_counts = Counter()
-_ai_slots = asyncio.Semaphore(3)
-_ai_waiting = 0
+LANES = {"chat": 3, "background": 3}  # calls at the same time
+MAX_WAITING = {"chat": 12, "background": 12}
+_slots: dict[str, asyncio.Semaphore] = {}
+_waiting: Counter = Counter()
 
 
 async def _try_provider(name, call, timeout):
@@ -252,37 +269,44 @@ async def _try_provider(name, call, timeout):
 
 
 async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi):
-    cli_context = system_prompt[:120_000] if system_prompt else None
-    result = await _try_provider("Claude", lambda: claude_cli_call(prompt, cli_context, image_paths), 95)
+    deadline = time.monotonic() + AI_DEADLINE
+
+    async def attempt(name, call, timeout):
+        remaining = deadline - time.monotonic()
+        if remaining < 5:
+            return None
+        return await _try_provider(name, call, min(timeout, remaining))
+
+    result = await attempt("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)
     if result:
         return result
     if image_paths:
         prompt += "\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. Ask for the exact error text if needed."
     for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-        result = await _try_provider("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model), 95)
+        result = await attempt("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model), 95)
         if result:
             return result
     if allow_kimi:
-        result = await _try_provider("Kimi", lambda: kimi_cli_call(prompt, system_prompt), 125)
+        result = await attempt("Kimi", lambda: kimi_cli_call(prompt, system_prompt), 125)
         if result:
             return result
     if allow_ollama:
-        result = await _try_provider("Ollama", lambda: ollama_call(prompt, system_prompt), 95)
+        result = await attempt("Ollama", lambda: ollama_call(prompt, system_prompt), 95)
         if result:
             return result
     return None
 
 
-async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True):
-    global _ai_waiting
+async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True, lane="chat"):
+    slots = _slots.setdefault(lane, asyncio.Semaphore(LANES[lane]))
     ai_counts["requests"] += 1
-    if _ai_waiting >= 12:
+    if _waiting[lane] >= MAX_WAITING[lane]:
         ai_counts["busy"] += 1
         return None
-    _ai_waiting += 1
+    _waiting[lane] += 1
     try:
         try:
-            await asyncio.wait_for(_ai_slots.acquire(), timeout=20)
+            await asyncio.wait_for(slots.acquire(), timeout=20)
         except asyncio.TimeoutError:
             ai_counts["busy"] += 1
             return None
@@ -293,6 +317,6 @@ async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama
                 log.warning("All available AI providers returned no usable answer")
             return result
         finally:
-            _ai_slots.release()
+            slots.release()
     finally:
-        _ai_waiting -= 1
+        _waiting[lane] -= 1

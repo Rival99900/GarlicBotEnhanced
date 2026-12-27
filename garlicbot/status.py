@@ -11,9 +11,10 @@ from pathlib import Path
 import aiohttp
 
 from . import config
-from .ui import Link, card, escape, fields
+from .ui import Colors, Link, card, escape, fields
 
 FETCH_TIMEOUT = 15
+BUSY_QUEUE = 100
 
 DEFAULT_CLOSED_MESSAGE = "The free queue is currently suspended until further notice. Priority remains available."
 CLOSED_MESSAGE_FILE = Path(os.environ.get(
@@ -78,6 +79,35 @@ async def fetch_status() -> StatusResult:
 
 def _count(value) -> int:
     return value if isinstance(value, int) and value >= 0 else 0
+
+
+def count(stats: dict, key: str) -> str:
+    """A number for display. The API sends null when it has no value: never show "None"."""
+    value = stats.get(key)
+    return f"{value:,}" if type(value) is int and value >= 0 else "—"
+
+
+@dataclass(frozen=True)
+class QueueState:
+    icon: str
+    label: str
+    color: int
+    reopens_at: int | None = None
+
+
+def queue_state(stats: dict) -> QueueState:
+    """Whether the free queue takes jobs, in one word and one colour."""
+    if stats.get("free_queue_closed") is True:
+        seconds = stats.get("free_queue_reopen_in")
+        reopens = int(time.time()) + seconds if type(seconds) is int and seconds > 0 else None
+        return QueueState("🔴", "Closed", Colors.ERROR, reopens)
+    if stats.get("free_queue_closed") is not False and type(stats.get("free_queued")) is not int:
+        return QueueState("⚪", "Unknown", Colors.MUTED)
+    if stats.get("workers_online") == 0:
+        return QueueState("🟡", "No workers", Colors.WARN)
+    if _count(stats.get("free_queued")) >= BUSY_QUEUE:
+        return QueueState("🟡", "Busy", Colors.WARN)
+    return QueueState("🟢", "Open", Colors.OK)
 
 
 def assessment(stats: dict, ppr_delay: bool = False) -> str:
