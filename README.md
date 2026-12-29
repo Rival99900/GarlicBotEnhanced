@@ -54,11 +54,20 @@ One message in `#queue-status` shows both queues, test save times, workers and r
 
 See [`poc/70-queue-monitor.conf`](poc/70-queue-monitor.conf) for a systemd example.
 
+### 🔔 Queue alerts
+
+**Notify me** on the queue cards sends one private message when the closed free queue reopens. While the queue is open it only says so, and no message is sent. Pressing it again turns the alert off, and it ends after 24 hours.
+
 ### 🤖 AI answers
 
-Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallback, Kimi, Ollama. If none does, the bot quotes the closest part of the public guide.
+Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallback, Kimi, Ollama. If none does, the bot says it has no answer.
 
 - Answers use the language of the message.
+- The [wiki](https://wiki.garlicsaves.com/) is read once an hour. The AI gets the topics that fit the question and links to them.
+- Claude and Gemini can read screenshots, also from the message a member replies to.
+- **Ask GarlicBot** in the menu of any message (Apps) gives an answer only the member sees.
+- A mention without a question gets "What do you need help with?".
+- Members vote on answers with ✅ and ❌. The first ❌ posts the question and answer in `#ai-logs` (create it, staff only), on a card that lists everyone who chose ❌. Votes are kept for 90 days and `/ai_status` shows the totals. The bot needs **Add Reactions**.
 - Chat and moderation wait in separate lanes, so moderation never delays a question.
 - Claude runs with its tools off. For a screenshot it can only read the folder that holds it.
 
@@ -84,6 +93,14 @@ A member without a role who writes in `#issues-and-help` gets a ticket thread wi
 
 `GARLICBOT_FORUM_CLEANUP=1` also archives forum posts without activity for `GARLICBOT_FORUM_INACTIVE_DAYS` days.
 
+### 📈 Same problem, many members
+
+When five members have the same problem within 15 minutes, the mod-log gets one card with the problem, the members and links. It is updated while more members report it. Error codes and "is it down" messages count from the chat. Problems in screenshots count when the bot was asked about them. Staff messages don't count.
+
+### 🔁 Repeated messages
+
+The same message four times within a minute, in one or several channels, is reported in the mod-log and the bot stops answering it. `GARLICBOT_SPAM_ACTION=mute` also deletes the copies and mutes the member for 5 minutes. Staff and members with a role are not checked.
+
 ### 🧯 Error codes
 
 PlayStation codes are looked up live with the [GarlicSaves error lookup](https://garlicsaves.com/tools/error-lookup) and cached for an hour. A local `error_codes.json` is only used when the site can't be reached.
@@ -103,6 +120,9 @@ Only `DISCORD_BOT_TOKEN` is required.
 | `GEMINI_API_KEY` | none | Gemini is skipped without it |
 | `KIMI_BIN` | `kimi` | Kimi CLI |
 | `GARLICBOT_AI_DEADLINE` | `150` | Seconds for all providers together |
+| `GARLICBOT_AI_COLOR` | `#3B82F6` | Colour of the cards with AI answers, error codes and information |
+| `GARLICBOT_FEEDBACK_CHANNEL` | `ai-logs` | Where answers marked ❌ are posted |
+| `GARLICBOT_FEEDBACK_FILE` | `~/.garlicbot_feedback.sqlite3` | Answers and votes |
 | `GARLICBOT_AI_CLAIMS_FILE` | `~/.garlicbot_ai_claims.sqlite3` | Prevents two processes from answering twice |
 
 </details>
@@ -115,6 +135,9 @@ Only `DISCORD_BOT_TOKEN` is required.
 | `GARLICBOT_WELCOME_CHANNEL_ID` | GarlicSaves channel | Welcome messages |
 | `GARLICBOT_MODDED_OUTFITS_CHANNEL_ID` | GarlicSaves forum | Posts need a screenshot |
 | `GARLICBOT_MOD_REQUEST_BOTS` | none | Bot IDs allowed to ask for a mute |
+| `GARLICBOT_OUTAGE_MEMBERS`, `GARLICBOT_OUTAGE_MINUTES` | `5`, `15` | Members with the same problem, within this time. `0` members turns it off, `1` is for testing: one member is enough and staff count |
+| `GARLICBOT_SPAM_ACTION` | `report` | `report`, `mute` or `off` for repeated messages |
+| `GARLICBOT_SPAM_REPEATS`, `GARLICBOT_SPAM_SECONDS` | `4`, `60` | Same message this often, within this time |
 | `GARLICBOT_FORUM_CLEANUP` | `0` | Archive inactive forum posts |
 | `GARLICBOT_FORUM_CLEANUP_CHANNELS` | `troublesome-saves` | Forum names, separated by commas |
 | `GARLICBOT_FORUM_CLEANUP_CHANNEL_IDS` | GarlicSaves forum | Forum IDs, separated by commas |
@@ -130,6 +153,8 @@ Only `DISCORD_BOT_TOKEN` is required.
 | `GARLICBOT_QUEUE_MONITOR` | `0` | Live queue message |
 | `GARLICBOT_STATUS_CHANNEL_NAME` | `queue-status` | Its channel |
 | `GARLICBOT_QUEUE_MONITOR_STATE` | `~/.garlic_queue_monitor.json` | Its state |
+| `GARLICBOT_QUEUE_ALERT_TEST` | `0` | `1` acts as if the queue was closed and then reopened, for testing |
+| `GARLICBOT_QUEUE_ALERTS_FILE` | `~/.garlicbot_queue_alerts.sqlite3` | Members waiting for an alert |
 | `GARLICBOT_QUEUE_CANARY` | `0` | Timed test saves |
 | `GARLICBOT_CANARY_KEY_FILE`, `…_SAVE_FILE`, `…_ENCRYPTED_FILE` | see `queue_monitor.py` | Key and test files |
 | `GARLICBOT_FREE_SAVE` | `0` | `/free-save` |
@@ -175,15 +200,18 @@ garlicbot/
   ui.py                  card builder
   chat.py  answers.py    AI replies and their formatting
   ai.py  prompts.py      providers and prompts
-  knowledge.py           guide loading and search
+  knowledge.py  wiki.py  guide and wiki loading and search
+  feedback.py            votes on AI answers
   queue_monitor.py       live queue channel
+  queue_alerts.py        "Notify me" on the queue cards
   status.py              GarlicSaves statistics
   autoresponse.py        automatic queue answers
   response_editor.py     private card editor
   support.py             fixed answers
   emoji_import.py        /addemoji
   free_save.py           /free-save
-  moderation.py  members.py  tickets.py
+  outage.py              same problem reported by many members
+  moderation.py  spam.py  members.py  tickets.py
   playstation_errors.py  gt_diagnostics.py  gt_discord.py
 data/                    public guide and error catalogues
 poc/                     systemd examples
