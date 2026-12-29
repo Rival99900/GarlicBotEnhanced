@@ -11,7 +11,7 @@ from pathlib import Path
 import aiohttp
 
 from . import config
-from .ui import Colors, Link, card, escape, fields
+from .ui import WIKI_LINK, Colors, Link, card, escape, fields, with_alert_button
 
 FETCH_TIMEOUT = 15
 BUSY_QUEUE = 100
@@ -47,7 +47,6 @@ def save_closed_message(value: str) -> None:
         os.replace(temporary, CLOSED_MESSAGE_FILE)
     finally:
         temporary.unlink(missing_ok=True)
-
 
 
 @dataclass
@@ -175,12 +174,12 @@ def status_card(result: StatusResult, ppr_delay: bool = False, show_priority: bo
         ("Completed/min", rates.get("spm", 0)),
     ], per_line=3)
 
-    return card(
+    return with_alert_button(card(
         settings["queue_title"],
         f"{free_indicator} **Free queue:** {free_label} · ⭐ **Priority queue:** {_count(stats.get('priority_queued'))}\n"
         + summary,
         assessment(stats, ppr_delay).replace(" Priority is typically faster.", "") if not show_priority else assessment(stats, ppr_delay),
         settings["queue_message"],
         color=int(settings["queue_color"][1:], 16),
-        links=links if show_priority else links[:1],
-    )
+        links=[*(links if show_priority else links[:1]), WIKI_LINK],
+    ))

@@ -24,7 +24,7 @@ from . import config
 from .config import log
 from .members import is_staff
 from .status import fetch_status, status_card
-from .ui import SEP, Colors, card, escape, reply_card, send_card, subtext
+from .ui import SEP, Colors, card, escape, reply_card, send_card, signed_card, subtext
 
 TICKET_LOCK = asyncio.Lock()
 CATEGORY_ID = "garlicbot:ticket:category"
@@ -167,7 +167,6 @@ def details_card(category: Category):
         f"{category.emoji} {category.label}",
         details_prompt(category.slug),
         color=Colors.INFO,
-        footer="Type !close or use the Close button when it's resolved.",
     )
 
 
@@ -178,7 +177,6 @@ def triage_card(category_slug: str, author_name: str, details: str):
         SEP,
         f"**Details**\n{escape(details[:1500])}",
         color=Colors.OK,
-        footer="Staff can review this ticket when available. Type !close when resolved.",
     )
 
 
@@ -192,7 +190,7 @@ def queue_info_card():
 
 
 def notice_card(text: str, color: int = Colors.MUTED):
-    return card("Ticket", text, color=color)
+    return signed_card("Ticket", text, color=color)
 
 
 # Message flow -------------------------------------------------------------
@@ -368,6 +366,9 @@ async def purge_stale_tickets(guilds) -> int:
         now = datetime.now(timezone.utc)
         stale = []
         for thread in await _ticket_threads(help_channel):
+            if thread.archived and thread.locked:
+                removed_ids.add(str(thread.id))  # done before, editing it every hour changes nothing
+                continue
             hours = 24 if thread.name.startswith("queue-info-") else 48
             if _activity(thread) <= now - timedelta(hours=hours):
                 stale.append((thread, hours))
@@ -391,7 +392,6 @@ async def purge_stale_tickets(guilds) -> int:
             if len(kept) != len(state):
                 save_state(kept)
     return archived_count
-
 
 
 async def purge_dead_forum_posts(guilds, dry_run: bool = False) -> list:

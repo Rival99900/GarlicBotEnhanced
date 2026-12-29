@@ -18,7 +18,8 @@ import discord
 from discord import app_commands, ui
 
 from .config import log
-from .ui import NO_PINGS, SEP, Colors, bullet_list, card, subtext
+from .ui import NO_PINGS, SEP, Colors, bullet_list, subtext
+from .ui import signed_card as card
 
 MAX_EMOJIS = 50
 MAX_BYTES = 256 * 1024

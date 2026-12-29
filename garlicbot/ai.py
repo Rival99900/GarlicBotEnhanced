@@ -9,11 +9,15 @@ raised, so a provider outage only means "no answer" for the caller.
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import re
+import shutil
 import tempfile
 import time
 from collections import Counter
+from functools import cache
+from pathlib import Path
 
 import aiohttp
 
@@ -32,15 +36,37 @@ from .config import (
     log,
 )
 
+NO_IMAGES_NOTE = ("\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. "
+                  "Ask for the exact error text if needed.")
 
-async def gemini_call(prompt, system_prompt=None, model=GEMINI_MODEL):
+# Gemini takes 20 MB per request, and base64 makes images a third larger.
+GEMINI_IMAGE_BYTES = 13 * 1024 * 1024
+GEMINI_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}  # no GIF
+
+
+def _gemini_images(paths) -> list[dict]:
+    parts, size = [], 0
+    for path in map(Path, paths or ()):
+        mime = GEMINI_IMAGE_TYPES.get(path.suffix.lower())
+        if not mime or size + path.stat().st_size > GEMINI_IMAGE_BYTES:
+            continue
+        data = path.read_bytes()
+        size += len(data)
+        parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}})
+    return parts
+
+
+async def gemini_call(prompt, system_prompt=None, model=GEMINI_MODEL, image_paths=None):
     try:
         key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not key:
             log.warning("GEMINI_API_KEY is not set")
             return None
+        images = _gemini_images(image_paths)
+        if image_paths and not images:
+            prompt += NO_IMAGES_NOTE
         body = {
-            "contents": [{"parts": [{"text": prompt}]}],
+            "contents": [{"parts": [*images, {"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.2,
                 "maxOutputTokens": 8192,
@@ -128,15 +154,37 @@ async def ollama_call(prompt, system_prompt=None):
         return None
 
 
+@cache
+def _installed(program: str) -> bool:
+    """Whether a CLI can be started. Checked once, because a failed start can take many seconds on Windows."""
+    path = shutil.which(program)
+    if path and not path.lower().endswith((".cmd", ".bat")):  # those can't be started without a shell
+        return True
+    log.info("%s is not installed, so it is skipped until the next restart", program)
+    return False
+
+
 def _utf8_truncate(text, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
+def _shorten(text, limit):
+    """Cut the middle: the start holds the instructions, the end holds the question."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    start = limit // 3
+    return "\n[...]\n".join(part.decode("utf-8", errors="ignore")
+                            for part in (data[:start], data[-(limit - start - 7):]))
+
+
 async def kimi_cli_call(prompt, system_prompt=None):
+    if not _installed(KIMI_BIN):
+        return None
     proc = None
     try:
         context = _utf8_truncate(system_prompt, 90_000) if system_prompt else ""
-        prompt = _utf8_truncate(prompt, 24_000)
+        prompt = _shorten(prompt, 24_000)
         full_prompt = (
             "Answer with text only. Do not use tools or read/write files. "
             "Use the supplied support context and say when something is unresolved.\n\n"
@@ -190,6 +238,8 @@ async def claude_cli_call(prompt, system_prompt=None, image_paths=None):
     runs in the folder of those images: reading anything else needs a
     permission that print mode cannot give.
     """
+    if not _installed(CLAUDE_BIN):
+        return None
     proc = None
     try:
         cmd = [CLAUDE_BIN, "-p", "--model", CLAUDE_MODEL, "--strict-mcp-config",
@@ -249,6 +299,7 @@ async def _try_provider(name, call, timeout):
     if state["retry_at"] > now:
         ai_counts["provider_skips"] += 1
         return None
+    started = time.monotonic()
     try:
         result = usable_answer(await asyncio.wait_for(call(), timeout=timeout))
     except asyncio.CancelledError:
@@ -256,6 +307,9 @@ async def _try_provider(name, call, timeout):
     except Exception as exc:
         log.warning("AI provider %s failed: %s", name, type(exc).__name__)
         result = None
+    seconds = time.monotonic() - started
+    if result or seconds >= 1:  # not for a provider that isn't installed
+        log.info("  AI %s: %s after %.1fs", name, "answered" if result else "no answer", seconds)
     if result:
         state["success"] += 1
         state["streak"] = 0
@@ -280,12 +334,12 @@ async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allo
     result = await attempt("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)
     if result:
         return result
-    if image_paths:
-        prompt += "\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. Ask for the exact error text if needed."
     for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-        result = await attempt("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model), 95)
+        result = await attempt("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95)
         if result:
             return result
+    if image_paths:
+        prompt += NO_IMAGES_NOTE
     if allow_kimi:
         result = await attempt("Kimi", lambda: kimi_cli_call(prompt, system_prompt), 125)
         if result:
@@ -297,7 +351,7 @@ async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allo
     return None
 
 
-async def claude_call(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True, lane="chat"):
+async def ask(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True, lane="chat"):
     slots = _slots.setdefault(lane, asyncio.Semaphore(LANES[lane]))
     ai_counts["requests"] += 1
     if _waiting[lane] >= MAX_WAITING[lane]:

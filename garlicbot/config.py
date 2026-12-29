@@ -49,10 +49,12 @@ AI_DEADLINE = _env_int("GARLICBOT_AI_DEADLINE", 150)  # seconds for all provider
 # Server layout
 LOG_CHANNEL_NAME = "mod-log"
 HELP_CHANNEL = "issues-and-help"
+FEEDBACK_CHANNEL = os.environ.get("GARLICBOT_FEEDBACK_CHANNEL", "ai-logs")  # answers marked with a red X
 SUMMARY_CHANNELS = ["issues-and-help", "testing", "general", "saves"]
 WELCOME_CHANNEL_ID = _env_int("GARLICBOT_WELCOME_CHANNEL_ID", 1576283430902173736)
 MODDED_OUTFITS_CHANNEL_ID = _env_int("GARLICBOT_MODDED_OUTFITS_CHANNEL_ID", 1576773753671655454)
 QUEUE_STATUS_CHANNEL = os.environ.get("GARLICBOT_STATUS_CHANNEL_NAME", "queue-status")
+QUEUE_ALERT_TEST = os.environ.get("GARLICBOT_QUEUE_ALERT_TEST", "0") == "1"  # "Notify me" acts as if the queue was closed, then reopened
 QUEUE_MONITOR_ENABLED = os.environ.get("GARLICBOT_QUEUE_MONITOR", "0") == "1"
 QUEUE_CANARY_ENABLED = os.environ.get("GARLICBOT_QUEUE_CANARY", "0") == "1"
 FORUM_CLEANUP_ENABLED = os.environ.get("GARLICBOT_FORUM_CLEANUP", "0") == "1"
@@ -82,13 +84,13 @@ STATS_PAGE_URL = f"{SITE_URL}/stats"
 PRIORITY_URL = f"{SITE_URL}/donate/priority"
 ERROR_LOOKUP_URL = f"{SITE_URL}/tools/error-lookup"
 ERROR_SEARCH_API = f"{SITE_URL}/tools/api/error-search"
+WIKI_URL = "https://wiki.garlicsaves.com"
+WIKI_HANDBOOK_URL = f"{WIKI_URL}/handbook.html"
 RELEASES_URL = "https://github.com/earthonion/GarlicTransfer/releases/latest"
 
-# Only links to these sites (and their subdomains) become buttons in AI answers.
-TRUSTED_LINK_HOSTS = ("garlicsaves.com", "etawen.dev", "earthonion.com", "github.com")
-
-# GarlicSaves takes up to 500 waiting jobs in its free queue.
-FREE_QUEUE_LIMIT = 500
+# Colour of the cards with AI answers, error codes and information: the GarlicSaves blue.
+_color = os.environ.get("GARLICBOT_AI_COLOR", "").strip().lstrip("#")
+AI_COLOR = int(_color, 16) if re.fullmatch(r"[0-9a-fA-F]{6}", _color) else 0x3B82F6
 
 # Moderation
 # Bots allowed to ask for a moderation action, by user ID. Empty by default, so
@@ -109,6 +111,17 @@ MUTE_LABELS = {
     "mute_30m": "30 minutes",
     "mute_1h": "1 hour",
 }
+
+# The same message several times: "report" tells staff, "mute" also deletes the
+# copies and mutes for 5 minutes, "off" does nothing.
+SPAM_ACTION = os.environ.get("GARLICBOT_SPAM_ACTION", "report").strip().lower()
+SPAM_REPEATS = max(2, _env_int("GARLICBOT_SPAM_REPEATS", 4))
+SPAM_SECONDS = _env_int("GARLICBOT_SPAM_SECONDS", 60)
+
+# Staff are told when this many members have the same problem within this time. 0 turns it off.
+# 1 is for testing: one member is enough, and staff count too.
+OUTAGE_MEMBERS = _env_int("GARLICBOT_OUTAGE_MEMBERS", 5)
+OUTAGE_MINUTES = max(1, _env_int("GARLICBOT_OUTAGE_MINUTES", 15))
 
 # Rate limits
 REACT_COOLDOWN = 600  # at most one reaction every 10 minutes

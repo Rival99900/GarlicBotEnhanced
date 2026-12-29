@@ -1,31 +1,26 @@
-"""AI answers as Components V2 cards.
+"""AI answers as blue cards.
 
-The AI writes Discord Markdown. This module turns that text into cards: the
-first heading becomes the title, "---" becomes a divider, trailing links become
-buttons, and the few things Discord does not render (tables, images, deep
-headings, HTML line breaks) are rewritten so nobody sees raw markup.
+The AI writes Discord Markdown. This module rewrites the few things Discord
+does not render (tables, images, deep headings, dividers, HTML line breaks) so
+nobody sees raw markup, and splits answers that are too long for one card.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from urllib.parse import urlsplit
+
+from discord import ui
 
 from . import config
-from .ui import SEP, Colors, Link, card, subtext
+from .ui import AI_FOOTER, card, with_footer
 
-CHUNK_LIMIT = 3500  # leaves room for the title and the footer in Discord's 4000
-MAX_BLOCKS = 12
-MAX_BUTTONS = 5
-FOOTER = subtext("🧄 GarlicBot AI")  # the same in every language, like the answers
+CARD_LIMIT = 3700  # Discord allows 4000, with the footer and the mentions
 
 FENCE_RE = re.compile(r"^\s*```([\w+#-]*)")
-HEADING_RE = re.compile(r"^(#{1,3}) +(\S.*?)\s*#*$")
 DEEP_HEADING_RE = re.compile(r"^#{4,6} +(\S.*?)\s*#*$")
 DIVIDER_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
 TABLE_RULE_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
 IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\((https?://[^)\s]+)\)")
-LINK_LINE_RE = re.compile(r"^\s*(?:[-*] )?\[([^\]\n]{1,80})\]\(<?(https://[^)\s>]+)>?\)\s*$")
 MASS_MENTION_RE = re.compile(r"@(everyone|here)\b", re.I)
 
 
@@ -64,12 +59,17 @@ def tidy(text: str) -> str:
             lines.append(line)
             index += 1
             continue
-        if "|" in line and index + 1 < len(source) and "|" in source[index + 1] and TABLE_RULE_RE.match(source[index + 1]):
+        if "|" in line and not TABLE_RULE_RE.match(line) and index + 1 < len(source) and "|" in source[index + 1] and TABLE_RULE_RE.match(source[index + 1]):
             end = index
             while end < len(source) and "|" in source[end]:
                 end += 1
             lines += _table(source[index:end])
             index = end
+            continue
+        if DIVIDER_RE.match(line):  # shown as raw dashes
+            if lines and lines[-1]:
+                lines.append("")
+            index += 1
             continue
         line = re.sub(r"<br\s*/?>", "\n", line, flags=re.I)
         line = IMAGE_RE.sub(lambda match: f"[{match[1] or 'Image'}]({match[2]})", line)
@@ -82,7 +82,7 @@ def tidy(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() if "```" not in text else "\n".join(lines).strip()
 
 
-def message_chunks(text: str, limit: int = 1900) -> Iterator[str]:
+def message_chunks(text: str, limit: int = CARD_LIMIT) -> Iterator[str]:
     """Split at line or word ends. A code block cut in two is closed and reopened."""
     remaining = text.strip()
     while len(remaining) > limit:
@@ -117,70 +117,29 @@ def _open_fence(text: str) -> str | None:
     return language
 
 
-def _trusted(url: str) -> bool:
-    host = (urlsplit(url).hostname or "").lower()
-    return any(host == name or host.endswith("." + name) for name in config.TRUSTED_LINK_HOSTS)
+def bot_card(text: str, footer: str | None = AI_FOOTER, mention: str = ""):
+    """What GarlicBot says itself in a conversation: the mention is above the card."""
+    view = ui.LayoutView(timeout=None)
+    if mention:
+        view.add_item(ui.TextDisplay(mention))
+    card(None, text, color=config.AI_COLOR, view=view)
+    return with_footer(view, footer) if footer else view
 
 
-def _take_buttons(text: str) -> tuple[str, list[Link]]:
-    """Links alone on the last lines become buttons, for known sites only."""
-    lines = text.split("\n")
-    links: list[Link] = []
-    while lines and len(links) < MAX_BUTTONS:
-        match = LINK_LINE_RE.match(lines[-1])
-        if match and _trusted(match[2]) and len(match[2]) <= 512:
-            links.insert(0, Link(re.sub(r"[*_`]", "", match[1]).strip() or "Open", match[2]))
-        elif lines[-1].strip():
-            break
-        lines.pop()
-    remaining = "\n".join(lines).rstrip()
-    # An answer that is only a link keeps its text: a card cannot be just a button.
-    return (remaining, links) if remaining else (text, [])
+def without_opening_mentions(answer: str, users) -> str:
+    """The AI often starts a line with the member it answers, who is already mentioned above the card."""
+    ids = "|".join(str(user.id) for user in users)
+    if not ids:
+        return answer
+    return re.sub(rf"(?m)^(?:<@!?(?:{ids})>[,:]?[ \t]*)+", "", answer).strip() or answer
 
 
-def _blocks(text: str) -> list:
-    """Text split at "---" lines, outside code blocks."""
-    blocks: list = []
-    current: list[str] = []
-    in_code = False
+def answer_cards(answer: str, mention: str = "") -> list:
+    """The answer as one or more cards, each within Discord's limit.
 
-    def flush():
-        value = "\n".join(current).strip("\n")
-        current.clear()
-        if value.strip():
-            blocks.append(value)
-
-    for line in text.split("\n"):
-        if FENCE_RE.match(line) and line.count("```") % 2:
-            in_code = not in_code
-        if not in_code and DIVIDER_RE.match(line) and len(blocks) < MAX_BLOCKS:
-            flush()
-            if blocks and blocks[-1] is not SEP:
-                blocks.append(SEP)
-            continue
-        current.append(line)
-    flush()
-    while blocks and blocks[-1] is SEP:
-        blocks.pop()
-    return blocks
-
-
-def answer_cards(answer: str, *, footer: str | None = FOOTER) -> list:
-    """One card per part. The title is on the first, footer and buttons on the last."""
-    text, links = _take_buttons(tidy(answer))
-    title = None
-    first, _, rest = text.partition("\n")
-    if HEADING_RE.match(first) and rest.strip():
-        title, text = first, rest.strip("\n")
-    chunks = list(message_chunks(text, CHUNK_LIMIT))
-    cards = []
-    for index, chunk in enumerate(chunks):
-        last = index == len(chunks) - 1
-        cards.append(card(title if index == 0 else None, *_blocks(chunk), footer if last else None,
-                          color=Colors.BRAND, links=links if last else ()))
-    return cards
-
-
-def answer_text_only(answer: str) -> list:
-    """The same cards without the AI note, for messages staff ask the bot to post."""
-    return answer_cards(answer, footer=None)
+    The mention is above the first card, the footer in the last one.
+    """
+    chunks = list(message_chunks(tidy(answer))) or [answer]
+    last = len(chunks) - 1
+    return [bot_card(chunk, AI_FOOTER if index == last else None, "" if index else mention)
+            for index, chunk in enumerate(chunks)]

@@ -11,20 +11,32 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import discord
 from discord import ui
 
+from . import config
+
 TEXT_LIMIT = 4000
 TITLE_LIMIT = 256
 NO_PINGS = discord.AllowedMentions.none()
+# Who the answer to the current message is for, when a member asked the bot to help somebody else.
+# (members, notify them): set for every message in bot.on_message.
+answer_for: ContextVar[tuple[tuple, bool]] = ContextVar("answer_for", default=((), False))
+ALERT_ID = "garlicbot:queue:alert"
+LOG_FOOTER = "-# 🧄 GarlicBot"
+AI_LOG_FOOTER = "-# 🧄 GarlicBot AI"  # staff cards need no wiki link
+AI_FOOTER = f"-# 🧄 GarlicBot AI · [Wiki]({config.WIKI_URL})"
+FOOTER = f"-# 🧄 GarlicBot · [Wiki]({config.WIKI_URL})"  # on cards that are not written by the AI
+FOOTER_RE = re.compile(r"-# 🧄 GarlicBot(?: AI)?(?: · \[Wiki\]\([^)]*\))?")
 
 
 class Colors:
     BRAND = 0xE9C46A  # garlic
     OK = 0x57F287
-    INFO = 0x5865F2
+    INFO = config.AI_COLOR  # the GarlicSaves blue
     WARN = 0xFEE75C
     ORANGE = 0xE67E22
     ERROR = 0xED4245
@@ -33,19 +45,14 @@ class Colors:
     MUTED = 0x95A5A6
 
 
-SEVERITY_COLORS = {
-    "INFO": Colors.INFO,
-    "WARNING": Colors.WARN,
-    "ERROR": Colors.ERROR,
-    "CRITICAL": Colors.DARK_RED,
-}
-
-
 @dataclass(frozen=True)
 class Link:
     label: str
     url: str
     emoji: str | None = None
+
+
+WIKI_LINK = Link("Check out the wiki", config.WIKI_URL, "📖")
 
 
 class _Separator:
@@ -107,7 +114,6 @@ def card(
     title: str | None,
     *blocks: Block,
     color: int = Colors.BRAND,
-    footer: str | None = None,
     links: Sequence[Link] = (),
     thumbnail: str | None = None,
     actions: Sequence[ui.Item] = (),
@@ -168,13 +174,68 @@ def card(
     return layout
 
 
-async def reply_card(message: discord.Message, view: ui.LayoutView, **kwargs) -> discord.Message:
-    kwargs.setdefault("mention_author", False)
-    kwargs.setdefault("allowed_mentions", NO_PINGS)
+def with_alert_button(view: ui.LayoutView) -> ui.LayoutView:
+    """"Notify me" under the card, not in it.
+
+    Handled by queue_alerts through on_interaction, so it works on every old card and after a restart.
+    """
+    view.add_item(ui.ActionRow(
+        ui.Button(label="Notify me", emoji="🔔", style=discord.ButtonStyle.secondary, custom_id=ALERT_ID)))
+    return view
+
+
+def with_footer(view: ui.LayoutView, footer: str = FOOTER) -> ui.LayoutView:
+    """Add a small line at the bottom of a card, unless it has one or is full."""
+    text = view_text(view)
+    containers = [item for item in view.children if isinstance(item, ui.Container)]
+    if config.WIKI_URL in view_links(view):
+        footer = footer.split(" · ")[0]  # the wiki already has a button
+    if containers and not FOOTER_RE.search(text) and len(text) + len(footer) < TEXT_LIMIT:
+        containers[-1].add_item(ui.TextDisplay(footer))
+    return view
+
+
+def with_mention(view: ui.LayoutView, users) -> ui.LayoutView:
+    """Mention members above the card, unless something is there already."""
+    items = list(view.children)
+    if items and not isinstance(items[0], ui.TextDisplay):
+        view.clear_items()
+        for item in (ui.TextDisplay(" ".join(f"<@{user.id}>" for user in list(users)[:5])), *items):
+            view.add_item(item)
+    return view
+
+
+def signed_card(*args, **kwargs) -> ui.LayoutView:
+    """card() with the footer, for cards that are sent without reply_card or send_card."""
+    return with_footer(card(*args, **kwargs))
+
+
+async def reply_card(message: discord.Message, view: ui.LayoutView, *, footer: bool = True, **kwargs) -> discord.Message:
+    """Reply with a card, with the normal reply ping of Discord.
+
+    When a member asked the bot to help somebody else, that person is mentioned above
+    the card instead, and it is not a reply, so the member who asked is left out.
+    """
+    if footer:
+        with_footer(view)
+    helped, notify = answer_for.get()
+    if helped:
+        with_mention(view, helped)
+        kwargs.pop("mention_author", None)
+        kwargs.setdefault("allowed_mentions", discord.AllowedMentions(
+            everyone=False, roles=False, users=list(helped) if notify else [], replied_user=False))
+        return await message.channel.send(view=view, **kwargs)
+    mentioned = isinstance(next(iter(view.children), None), ui.TextDisplay)  # AI answers have it above the card
+    kwargs.setdefault("mention_author", not mentioned)
+    kwargs.setdefault("allowed_mentions", discord.AllowedMentions(
+        everyone=False, roles=False, users=False, replied_user=not mentioned))
     return await message.reply(view=view, **kwargs)
 
 
-async def send_card(destination: discord.abc.Messageable, view: ui.LayoutView, **kwargs) -> discord.Message:
+async def send_card(destination: discord.abc.Messageable, view: ui.LayoutView, *, footer: bool = True,
+                    **kwargs) -> discord.Message:
+    if footer:
+        with_footer(view)
     kwargs.setdefault("allowed_mentions", NO_PINGS)
     return await destination.send(view=view, **kwargs)
 

@@ -10,17 +10,6 @@ import re
 from . import config
 from .ui import SEP, Colors, Link, card, numbered
 
-STATUS_QUESTION_RE = re.compile(
-    r"\b(?:is\s+)?(?:the\s+)?(?:garlicsaves|garlic saves|site|website|server)(?:\s+\w+){0,3}\s+(?:down|offline|not working|broken)\b",
-    re.I,
-)
-PRIORITY_QUESTION_RE = re.compile(
-    r"\b(?:how\s+(?:do|can)\s+i\s+(?:get|buy)\s+prior(?:ity)?\b|"
-    r"where\s+(?:can\s+i\s+(?:get|buy)\s+prior(?:ity)?|is\s+(?:the\s+)?(?:url|link)\s+(?:for|to)\s+prior(?:ity)?)\b|"
-    r"\bprior(?:ity)?\s+(?:url|link)\b|"
-    r"where\s+(?:is\s+)?(?:the\s+)?(?:url|link)\b.*\bprior(?:ity)?\b)",
-    re.I,
-)
 PPR_DELAY_RE = re.compile(
     r"(?=.*\b(?:ppr(?:_derive)?)\b)"
     r"(?=.*\b(?:delay(?:ed|s)?|stuck|slow|queue(?:d)?|wait(?:ing)?|taking forever|takes forever|not progressing)\b).*",
@@ -109,6 +98,13 @@ def priority_question(text: str) -> bool:
 def queue_question(text: str) -> bool:
     """A short message that only asks for the queue ("queue", "how long is the queue?")."""
     return bool(QUEUE_QUESTION_RE.fullmatch(without_mentions(text)))
+
+
+def what_do_you_need(has_priority: bool) -> str:
+    """For a mention that does not say what the member wants."""
+    hello = "Hey, you've got Priority 👑" if has_priority else "Hey!"
+    return (f"{hello} What do you need help with? Tell me what you're trying to do, and add the error code "
+            "or a screenshot if you have one.")
 
 
 def priority_role_question(text: str) -> bool:
