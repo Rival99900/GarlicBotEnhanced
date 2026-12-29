@@ -19,6 +19,7 @@ print(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd(), "prompt": sys.stdin.
 """
 
 
+@unittest.skipIf(os.name == "nt", "the fake CLI is a script that Windows can't start")
 class ClaudeCliTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -52,10 +53,24 @@ class ClaudeCliTests(unittest.IsolatedAsyncioTestCase):
         call = await self.call("hi", "é" * 120_000)
         self.assertLessEqual(len(call["args"][-1].encode()), 128 * 1024 - 1)
 
+    async def test_a_missing_program_is_never_started(self):
+        with patch.object(ai, "CLAUDE_BIN", "no-such-claude"), patch.object(ai, "KIMI_BIN", "no-such-kimi"), \
+                patch.object(ai.asyncio, "create_subprocess_exec", AsyncMock()) as start:
+            self.assertIsNone(await ai.claude_cli_call("hi"))
+            self.assertIsNone(await ai.kimi_cli_call("hi"))
+        start.assert_not_awaited()
+
     async def test_the_reason_of_a_failure_is_logged(self):
         with patch.dict(os.environ, {"FAKE_CLI_FAIL": "1"}), self.assertLogs("garlic-discord-mod", "WARNING") as logs:
             self.assertIsNone(await ai.claude_cli_call("hi"))
         self.assertIn("unknown option", logs.output[0])
+
+
+class ShortenTests(unittest.TestCase):
+    def test_a_long_history_never_hides_the_question(self):
+        text = ai._shorten("RULES " + "é" * 50_000 + " my question", 24_000)
+        self.assertLessEqual(len(text.encode()), 24_000)
+        self.assertTrue(text.startswith("RULES") and text.endswith("my question"))
 
 
 class ChainTests(unittest.IsolatedAsyncioTestCase):
@@ -74,9 +89,9 @@ class ChainTests(unittest.IsolatedAsyncioTestCase):
             return "ok"
 
         with patch.object(ai, "claude_cli_call", provider):
-            checks = [asyncio.create_task(ai.claude_call("moderate", lane="background")) for _ in range(12)]
+            checks = [asyncio.create_task(ai.ask("moderate", lane="background")) for _ in range(12)]
             await asyncio.sleep(0)
-            self.assertEqual(await asyncio.wait_for(ai.claude_call("question"), 1), "ok")
+            self.assertEqual(await asyncio.wait_for(ai.ask("question"), 1), "ok")
             release.set()
             self.assertEqual(await asyncio.gather(*checks), ["ok"] * 12)
 
@@ -87,7 +102,7 @@ class ChainTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(ai, "AI_DEADLINE", 5.2), patch.object(ai, "claude_cli_call", hang), \
                 patch.object(ai, "gemini_call", hang) as gemini, patch.object(ai, "ollama_call", AsyncMock()) as ollama:
             started = time.monotonic()
-            self.assertIsNone(await ai.claude_call("hi"))
+            self.assertIsNone(await ai.ask("hi"))
             self.assertLess(time.monotonic() - started, 7)
             self.assertIs(ai.gemini_call, gemini)
             ollama.assert_not_awaited()

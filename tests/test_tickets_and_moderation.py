@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -112,6 +113,21 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         thread.edit.assert_awaited_with(locked=True, archived=True, reason="Ticket closed by tester")
         self.assertEqual(tickets.load_state(), {})
 
+    async def test_cleanup_skips_tickets_that_are_already_archived(self):
+        def thread(number, done):
+            return SimpleNamespace(id=number, name="ticket-x", archived=done, locked=done, edit=AsyncMock())
+
+        done, stale = thread(1, True), thread(2, False)
+        old = discord.utils.utcnow() - timedelta(days=5)
+        guild = SimpleNamespace(name="x", text_channels=[SimpleNamespace(name=config.HELP_CHANNEL)])
+        tickets.save_state({"8": {"thread_id": "1"}, "9": {"thread_id": "2"}})
+        with patch.object(tickets, "_ticket_threads", AsyncMock(return_value=[done, stale])), \
+                patch.object(tickets, "_activity", lambda _thread: old):
+            self.assertEqual(await tickets.purge_stale_tickets([guild]), 1)
+        done.edit.assert_not_awaited()
+        stale.edit.assert_awaited_once()
+        self.assertEqual(tickets.load_state(), {})
+
     async def test_broken_state_file_is_not_fatal(self):
         config.TICKET_STATE_FILE.write_text("{broken")
         with self.assertLogs("garlic-discord-mod", level="WARNING"):
@@ -164,7 +180,7 @@ class ModerationTests(unittest.IsolatedAsyncioTestCase):
     def test_mod_log_escapes_user_text(self):
         view = moderation.mod_log_card("delete", member(), "<#300>", "spam", "@everyone **free nitro**")
         text = view_text(view)
-        self.assertNotIn("@everyone", text.replace("@​everyone", ""))
+        self.assertNotIn("@everyone", text.replace("@\u200beveryone", ""))
         self.assertIn("\\*\\*free nitro\\*\\*", text)
 
 
