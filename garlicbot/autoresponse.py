@@ -15,8 +15,8 @@ from discord import app_commands
 from . import config
 from .config import log
 from .members import has_priority
-from .status import fetch_status, status_card
-from .ui import WIKI_LINK, Colors, Link, card, reply_card, with_alert_button
+from .status import fetch_status, free_blocks, priority_block, status_card
+from .ui import SEP, WIKI_LINK, Colors, Link, alert_section, card, reply_card
 
 FILE = Path(os.environ.get("GARLICBOT_AUTORESPONSE_FILE", "~/.garlicbot_autoresponse.json")).expanduser()
 DEFAULTS = {
@@ -383,6 +383,9 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
             r"not available|disabled|back up|working again)\b", normalized)
         if operations and unavailable:
             return "service"
+        # Save Garage is another project: who has access to it is not a question about this queue.
+        if re.search(r"\bsave garage\b", normalized) and not unavailable:
+            return None
         if re.search(r"\b(?:without priority|without paying|no priority|non priority)\b", normalized) and (
                 operations or re.search(r"\b(?:saves?|process|processing|work|working)\b", normalized)):
             return "free"
@@ -422,23 +425,20 @@ def count_label(stats, key):
 
 def response_card(settings, variant=1, stats=None):
     prefix = "variant2_" if variant == 2 else ""
-    stats = stats or {}
-    queue = f"🔴 **Free queue:** Paused · ⭐ **Priority queue:** {count_label(stats, 'priority_queued')}"
-    metrics = f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}"
-    message = settings[prefix + "message"].replace("\n\n", "\n")
-    return with_alert_button(card(linked_title(settings[prefix + "title"], settings[prefix + "url"]), queue + "\n" + metrics,
-                message, color=int(settings[prefix + "color"][1:], 16),
+    stats = {**(stats or {}), "free_queue_closed": True}
+    return card(linked_title(settings[prefix + "title"], settings[prefix + "url"]),
+                *free_blocks(stats), priority_block(stats),
+                SEP, settings[prefix + "message"].replace("\n\n", "\n"),
+                color=int(settings[prefix + "color"][1:], 16),
                 links=[Link(settings["notice_stats_button"], settings["notice_stats_url"], "📊"),
-                       Link(settings[prefix + "button"], settings[prefix + "url"], "⚡"), WIKI_LINK]))
+                       Link(settings[prefix + "button"], settings[prefix + "url"], "⚡"), WIKI_LINK])
 
 
 def reopening_card(settings):
-    summary = ("🔴 **Status:** Paused\n"
-               f"🕒 **Reopening:** {settings['reopening_eta']}\n"
-               "⭐ **Priority:** Available")
-    return with_alert_button(card(linked_title(settings["reopening_title"], settings["reopening_url"]), summary,
+    summary = f"🕒 **Reopening:** {settings['reopening_eta']}\n⭐ **Priority:** Available"
+    return card(linked_title(settings["reopening_title"], settings["reopening_url"]), alert_section("### 🔴 Free queue\n**Paused**"), summary,
                 settings["reopening_message"], color=int(settings["reopening_color"][1:], 16),
-                links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡"), WIKI_LINK]))
+                links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡"), WIKI_LINK])
 
 
 def priority_availability_card(result):

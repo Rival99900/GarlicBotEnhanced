@@ -289,14 +289,17 @@ provider_health = {}
 ai_counts = Counter()
 LANES = {"chat": 3, "background": 3}  # calls at the same time
 MAX_WAITING = {"chat": 12, "background": 12}
+SLOT_WAIT = {"chat": 75, "background": 20}  # an answer often takes longer than 20 seconds
+RETRY_PAUSE = 2
+QUICK_FAILURE = 15  # seconds: a provider that failed faster than this is worth a second try
 _slots: dict[str, asyncio.Semaphore] = {}
 _waiting: Counter = Counter()
 
 
-async def _try_provider(name, call, timeout):
+async def _try_provider(name, call, timeout, ignore_pause=False):
     now = time.monotonic()
     state = provider_health.setdefault(name, {"success": 0, "failure": 0, "streak": 0, "retry_at": 0})
-    if state["retry_at"] > now:
+    if state["retry_at"] > now and not ignore_pause:
         ai_counts["provider_skips"] += 1
         return None
     started = time.monotonic()
@@ -322,33 +325,41 @@ async def _try_provider(name, call, timeout):
     return result
 
 
-async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi):
+async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi, lane):
     deadline = time.monotonic() + AI_DEADLINE
-
-    async def attempt(name, call, timeout):
-        remaining = deadline - time.monotonic()
-        if remaining < 5:
-            return None
-        return await _try_provider(name, call, min(timeout, remaining))
-
-    result = await attempt("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)
-    if result:
-        return result
+    no_images = prompt + NO_IMAGES_NOTE if image_paths else prompt
+    providers = [("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)]
     for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-        result = await attempt("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95)
-        if result:
-            return result
-    if image_paths:
-        prompt += NO_IMAGES_NOTE
+        providers.append(("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95))
     if allow_kimi:
-        result = await attempt("Kimi", lambda: kimi_cli_call(prompt, system_prompt), 125)
-        if result:
-            return result
+        providers.append(("Kimi", lambda: kimi_cli_call(no_images, system_prompt), 125))
     if allow_ollama:
-        result = await attempt("Ollama", lambda: ollama_call(prompt, system_prompt), 95)
-        if result:
-            return result
-    return None
+        providers.append(("Ollama", lambda: ollama_call(no_images, system_prompt), 95))
+
+    async def first_answer(chosen, ignore_pause=False):
+        quick = []
+        for provider in chosen:
+            name, call, timeout = provider
+            remaining = deadline - time.monotonic()
+            if remaining < 5:
+                break
+            started = time.monotonic()
+            result = await _try_provider(name, call, min(timeout, remaining), ignore_pause)
+            if result:
+                return result, []
+            if time.monotonic() - started < QUICK_FAILURE:
+                quick.append(provider)
+        return None, quick
+
+    result, quick = await first_answer(providers)
+    if not result and quick and lane == "chat" and deadline - time.monotonic() > RETRY_PAUSE + 5:
+        # Somebody is waiting: try once more what failed at once or was paused. The pause after
+        # three failures is shared with moderation, so without this a short network problem
+        # left every question unanswered for a minute.
+        await asyncio.sleep(RETRY_PAUSE)
+        ai_counts["second_tries"] += 1
+        result, _ = await first_answer(quick, ignore_pause=True)
+    return result
 
 
 async def ask(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True, lane="chat"):
@@ -360,12 +371,12 @@ async def ask(prompt, system_prompt=None, image_paths=None, allow_ollama=True, a
     _waiting[lane] += 1
     try:
         try:
-            await asyncio.wait_for(slots.acquire(), timeout=20)
+            await asyncio.wait_for(slots.acquire(), timeout=SLOT_WAIT[lane])
         except asyncio.TimeoutError:
             ai_counts["busy"] += 1
             return None
         try:
-            result = await _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi)
+            result = await _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi, lane)
             ai_counts["answered" if result else "failed"] += 1
             if not result:
                 log.warning("All available AI providers returned no usable answer")

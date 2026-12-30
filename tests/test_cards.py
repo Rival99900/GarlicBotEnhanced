@@ -70,18 +70,19 @@ class StatusTests(unittest.TestCase):
         view = status_card(StatusResult(True, 0.31, 200, ONLINE))
         text = view_text(view)
         self.assertIn("[GarlicSaves](https://garlicsaves.com) is online", text)
-        self.assertIn("**Free queue:** 42 (open)", text)
-        self.assertIn("**Workers:** 30", text)
-        self.assertIn("Free jobs are processing", text)
+        self.assertIn("🟢 Free queue\n**Open**\n**42** waiting\n▰▱▱▱▱▱▱▱▱▱ 42 / 500 jobs", text)
+        self.assertIn("**30** workers", text)
         self.assertEqual(view_color(view), Colors.OK)
         self.assertIn("https://garlicsaves.com/plans/priority", view_links(view))
 
     def test_busy_and_closed_queue(self):
         stats = dict(ONLINE, free_queued=510, free_queue_closed=True)
         view = status_card(StatusResult(True, 0.5, 200, stats))
-        self.assertIn("510 (paused)", view_text(view))
+        self.assertIn("🔴 Free queue\n**Paused**\n**510** waiting", view_text(view))
         self.assertIn("free save queue is paused", view_text(view))
-        self.assertEqual(view_color(view), Colors.OK)
+        self.assertEqual(view_color(view), Colors.ERROR)
+        with patch.object(autoresponse, "load", lambda: {**autoresponse.DEFAULTS, "queue_color": "#123456"}):
+            self.assertEqual(view_color(status_card(StatusResult(True, 0.5, 200, stats))), 0x123456)  # the owner's choice
         self.assertIn("very high", assessment(dict(ONLINE, free_queued=150)))
         self.assertIn("No volunteer workers", assessment(dict(ONLINE, workers_online=0)))
 
@@ -98,7 +99,10 @@ class StatusTests(unittest.TestCase):
 
     def test_bad_numbers_do_not_crash(self):
         stats = {"free_queued": "lots", "workers_online": None, "stats": "nope"}
-        self.assertIn("**Free queue:** 0 (high demand)", view_text(status_card(StatusResult(True, 0.1, 200, stats))))
+        text = view_text(status_card(StatusResult(True, 0.1, 200, stats)))
+        self.assertIn("⚪ Free queue\n**Unknown**\n**—** waiting", text)
+        self.assertNotIn("No volunteer workers", text)  # unknown is not zero
+        self.assertNotIn("None", text)
 
 
 class PlayStationErrorTests(unittest.TestCase):
@@ -323,7 +327,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
                     autoresponse._card_last.clear()
                     message = await self.ask(f"<@222> {text}", mention=True)
                     view = sent_view(message.reply)
-                    self.assertIn("**42** free jobs waiting · **3** Priority.\nFollow the queue live in <#123>.", view_text(view))
+                    self.assertIn("⭐ **3** waiting in the Priority queue\nFollow the queue live in <#123>.", view_text(view))
                     self.assertEqual(view_links(view), [live[1], config.WIKI_URL])
         chat.reply.assert_not_awaited()
         for text in ("my save is stuck in the queue", "queue error CE-112025-1", "why is the queue closed"):
@@ -461,7 +465,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         view = sent_view(first.reply)
         self.assertEqual(view_text(view), view_text(status_card(StatusResult(
             True, 0.2, 200, dict(ONLINE, free_queue_closed=True)))) + "\n-# 🧄 GarlicBot")
-        self.assertEqual(view_color(view), Colors.OK)
+        self.assertEqual(view_color(view), Colors.ERROR)
         view = sent_view(second.reply)
         self.assertIn("[GarlicSaves](https://garlicsaves.com/plans/priority) - Free Queue", view_text(view))
         self.assertIn("No ETA yet", view_text(view))
@@ -477,9 +481,8 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             message = await self.ask("is free up")
         view = sent_view(message.reply)
         self.assertIn("Queue Notice", view_text(view))
-        self.assertIn("**Priority queue:** 3", view_text(view))
-        self.assertIn("**Workers:** 30", view_text(view))
-        self.assertIn("**Users:** 1200", view_text(view))
+        self.assertIn("🔴 Free queue\n**Paused**\n**42** waiting", view_text(view))
+        self.assertIn("Priority queue\n**Open** · **3** waiting", view_text(view))
         self.assertEqual(view_color(view), 0xE67E22)
 
     async def test_unknown_queue_does_not_promote_priority(self):
@@ -565,7 +568,10 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 patch("garlicbot.knowledge.knowledge", lambda: ""), \
                 patch("garlicbot.knowledge.source_context", lambda: ""):
             await chat.reply(message, "help me", bot_user())
-        self.assertIn("I don't have an answer right now", sent_text(message.reply))
+        text = sent_text(message.reply)
+        self.assertIn("Press **Try again**", text)
+        self.assertNotIn("issues-and-help", text)
+        self.assertIn(config.SUPPORT_URL, view_links(sent_view(message.reply)))
 
     async def test_answer_has_no_leaked_markup(self):
         message = fake_message("hi", user=bot_user())

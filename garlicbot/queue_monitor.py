@@ -18,8 +18,8 @@ import discord
 
 from . import config
 from .config import log
-from .status import StatusResult, count, fetch_status, queue_state
-from .ui import SEP, WIKI_LINK, Colors, Link, card, subtext, with_alert_button, with_footer
+from .status import StatusResult, activity_block, count, fetch_status, free_blocks, priority_block, queue_state
+from .ui import SEP, WIKI_LINK, Colors, Link, card, signed_card, subtext, with_footer
 
 OPERATIONS = ("encrypt", "decrypt", "resign")
 CANARY_TIMEOUT = 90
@@ -32,7 +32,6 @@ HISTORY_SIZE = 12  # one hour of canaries at five minutes each
 SLOW_FACTOR = 3  # a run this many times over the average is marked slow
 REFRESH_ID = "garlicbot:queue:refresh"
 REFRESH_COOLDOWN = 20
-REFRESH_MINUTES = 5
 _monitor_lock = asyncio.Lock()
 _manual_refresh: dict[int, float] = {}
 
@@ -118,40 +117,6 @@ def operation_line(operation: str, latest: dict | None, history: list | None = N
     return "🟢 " + line
 
 
-def _queue_block(stats: dict) -> str:
-    state = queue_state(stats)
-    lines = [f"### {state.icon} Free queue · {state.label}", f"**{count(stats, 'free_queued')}** waiting"]
-    running = stats.get("free_running")
-    if isinstance(running, int):
-        lines[-1] += f" · **{running}** running"
-    if state.reopens_at:
-        lines.append(f"Reopens <t:{state.reopens_at}:R>")
-    return "\n".join(lines)
-
-
-def _priority_block(stats: dict) -> str:
-    closed = stats.get("priority_queue_closed") is True
-    line = f"**{count(stats, 'priority_queued')}** waiting"
-    running = stats.get("priority_running")
-    if isinstance(running, int):
-        line += f" · **{running}** running"
-    return f"### {'🔴' if closed else '⭐'} Priority queue · {'Closed' if closed else 'Open'}\n{line}"
-
-
-def _activity_block(stats: dict) -> str:
-    rates = stats.get("stats") if isinstance(stats.get("stats"), dict) else {}
-
-    def rate(key: str) -> str:
-        value = rates.get(key)
-        return f"{value:,.0f}" if isinstance(value, (int, float)) else "—"
-
-    return "\n".join((
-        f"👷 **{count(stats, 'workers_online')}** workers online",
-        f"💾 **{rate('save_submissions_per_min')}** saves per minute",
-        f"🔑 **{rate('ppr_submissions_per_min')}** PPR per minute",
-    ))
-
-
 class MonitorControls(discord.ui.LayoutView):
     """The live card. Without content it only holds the Refresh button: that
     instance is registered in setup_hook so the button survives restarts."""
@@ -169,34 +134,34 @@ def monitor_controls() -> MonitorControls:
     return view
 
 
-def _buttons(view: MonitorControls, *links: Link) -> discord.ui.ActionRow:
-    return discord.ui.ActionRow(
-        *(discord.ui.Button(label=link.label, url=link.url, emoji=link.emoji) for link in links), view.refresh_button)
+def _heading(view: MonitorControls, now: int) -> discord.ui.Section:
+    """The title with Refresh on its right."""
+    return discord.ui.Section(
+        "### 🧄 Live queue\n" + subtext(f"Updated <t:{now}:R>"),
+        accessory=view.refresh_button)
 
 
 def monitor_card(result: StatusResult, state: dict, now: int | None = None):
     view = MonitorControls()
-    now = int(time.time()) if now is None else now
-    updated = subtext(f"Updated <t:{now}:R> · refreshes every {REFRESH_MINUTES} minutes")
+    heading = _heading(view, int(time.time()) if now is None else now)
     if not result.ok:
         detail = f"answered **HTTP {result.http_status}**" if result.http_status else "can't be reached"
-        return with_footer(card("🧄 GarlicSaves live queue", updated, SEP,
+        return with_footer(card(None, heading, SEP,
                     f"### 🔴 No live numbers\nThe GarlicSaves statistics {detail} right now.",
-                    _buttons(view, Link("Open GarlicSaves", config.SITE_URL, "🧄")),
-                    color=Colors.ERROR, view=view))
+                    color=Colors.ERROR, links=[Link("Open GarlicSaves", config.SITE_URL, "🧄")], view=view))
     stats = result.stats
-    blocks: list = [updated, SEP, _queue_block(stats), _priority_block(stats)]
+    blocks: list = [heading, SEP, *free_blocks(stats), priority_block(stats)]
     canary = state.get("canary") if isinstance(state.get("canary"), dict) else {}
     results = canary.get("results") or {}
     if config.QUEUE_CANARY_ENABLED or results:
         history = canary.get("history") or {}
         blocks += [SEP, "### ⏱️ Test saves\n" + "\n".join(
             operation_line(operation, results.get(operation), history.get(operation)) for operation in OPERATIONS)]
-    blocks += [SEP, _activity_block(stats),
-               _buttons(view, Link("Stats", config.STATS_PAGE_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡"), WIKI_LINK)]
+    blocks += [SEP, activity_block(stats)]
     failing = [operation for operation in OPERATIONS if results.get(operation) and not results[operation].get("ok")]
     color = Colors.ORANGE if failing else queue_state(stats).color
-    return with_footer(with_alert_button(card("🧄 GarlicSaves live queue", *blocks, color=color, view=view)))
+    return with_footer(card(None, *blocks, color=color, view=view, links=[
+        Link("Stats", config.STATS_PAGE_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡"), WIKI_LINK]))
 
 
 def status_location(guild) -> tuple[str, str] | None:
@@ -216,17 +181,15 @@ def status_location(guild) -> tuple[str, str] | None:
 def pointer_card(location: tuple[str, str], result: StatusResult):
     """Short answer to "@garlicbot queue": the state now, and where to follow it."""
     mention, url = location
-    if result.ok:
-        state = queue_state(result.stats)
-        title, color = f"{state.icon} Free queue · {state.label}", state.color
-        line = (f"**{count(result.stats, 'free_queued')}** free jobs waiting · "
-                f"**{count(result.stats, 'priority_queued')}** Priority.")
-        if state.reopens_at:
-            line += f" Reopens <t:{state.reopens_at}:R>."
-    else:
-        title, color, line = "🔴 No live numbers right now", Colors.ERROR, "The GarlicSaves statistics didn't answer."
-    return with_alert_button(card(title, f"{line}\nFollow the queue live in {mention}.", color=color,
-                links=[Link("Open live queue", url, "📊"), WIKI_LINK]))
+    links = [Link("Open live queue", url, "📊"), WIKI_LINK]
+    if not result.ok:
+        return card("🔴 No live numbers right now",
+                    f"The GarlicSaves statistics didn't answer.\nFollow the queue live in {mention}.",
+                    color=Colors.ERROR, links=links)
+    return card(None, *free_blocks(result.stats),
+                f"⭐ **{count(result.stats, 'priority_queued')}** waiting in the Priority queue\n"
+                f"Follow the queue live in {mention}.",
+                color=queue_state(result.stats).color, links=links)
 
 
 def _canary_source(operation: str) -> Path:
@@ -332,7 +295,7 @@ async def refresh_from_button(interaction: discord.Interaction) -> None:
     wait = REFRESH_COOLDOWN - (now - _manual_refresh.get(key, float("-inf")))
     if wait > 0:
         await interaction.response.send_message(
-            view=card("Already up to date", f"Try again in {int(wait) + 1} seconds.", color=Colors.MUTED), ephemeral=True)
+            view=signed_card("Already up to date", f"Try again in {int(wait) + 1} seconds.", color=Colors.MUTED), ephemeral=True)
         return
     _manual_refresh[key] = now
     await interaction.response.defer()

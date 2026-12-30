@@ -29,7 +29,8 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         text = view_text(sent_view(welcome.send))
         self.assertIn("member **#18,452**", text)
         self.assertIn("<#1>", text)
-        self.assertIn("#issues-and-help", text)
+        self.assertIn("Mention <@222> with your question", text)
+        self.assertNotIn("issues-and-help", text)
         self.assertEqual(welcome.send.await_args.kwargs["allowed_mentions"].users, [member])
 
     async def test_outfit_post_without_image_is_removed_with_a_dm(self):

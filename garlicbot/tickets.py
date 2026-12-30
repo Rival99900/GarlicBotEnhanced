@@ -1,4 +1,4 @@
-"""Support tickets in #issues-and-help.
+"""Support tickets in the help channel (config.HELP_CHANNEL).
 
 A member without a role who writes in the help channel gets a private thread.
 The ticket card has a category menu and a Close button; typing a number,

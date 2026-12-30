@@ -95,6 +95,33 @@ class ChainTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             self.assertEqual(await asyncio.gather(*checks), ["ok"] * 12)
 
+    async def test_a_question_waits_for_a_free_slot(self):
+        # Three answers of 25 seconds at the same time: the fourth question used to give up after 20.
+        self.assertGreater(ai.SLOT_WAIT["chat"], 60)
+        self.assertLess(ai.SLOT_WAIT["chat"], ai.AI_DEADLINE)
+
+    async def test_quick_failures_get_a_second_try_for_questions_only(self):
+        for lane, expected in (("chat", "ok"), ("background", None)):
+            claude = AsyncMock(side_effect=[None, "ok"])
+            with self.subTest(lane=lane), patch.object(ai, "RETRY_PAUSE", 0), patch.object(ai, "provider_health", {}), \
+                    patch.object(ai, "claude_cli_call", claude), patch.object(ai, "gemini_call", AsyncMock(return_value=None)), \
+                    patch.object(ai, "kimi_cli_call", AsyncMock(return_value=None)), \
+                    patch.object(ai, "ollama_call", AsyncMock(return_value=None)):
+                self.assertEqual(await ai.ask("hi", lane=lane), expected)
+
+    async def test_failures_of_moderation_do_not_silence_questions(self):
+        claude = AsyncMock(return_value=None)
+        with patch.object(ai, "RETRY_PAUSE", 0), patch.object(ai, "claude_cli_call", claude), \
+                patch.object(ai, "gemini_call", AsyncMock(return_value=None)), \
+                patch.object(ai, "kimi_cli_call", AsyncMock(return_value=None)), \
+                patch.object(ai, "ollama_call", AsyncMock(return_value=None)):
+            for _ in range(3):
+                await ai.ask("moderate", lane="background")
+            self.assertGreater(ai.provider_health["Claude"]["retry_at"], time.monotonic())  # paused for a minute
+            claude.return_value = "back"
+            self.assertIsNone(await ai.ask("moderate", lane="background"))
+            self.assertEqual(await ai.ask("question"), "back")
+
     async def test_all_providers_share_one_deadline(self):
         async def hang(*args, **kwargs):
             await asyncio.sleep(60)

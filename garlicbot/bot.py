@@ -151,7 +151,7 @@ async def _private_cards(message: discord.Message, asker) -> list:
         result = await autoresponse.cached_status(autoresponse.load())
         return [with_footer(status_card(result, show_priority=not has_priority(asker)))]
     answer = await chat.private_answer(message, asker, bot.user)
-    return answer_cards(answer) if answer else [bot_card(chat.no_answer_text(message.guild, message_text(message)))]
+    return answer_cards(answer) if answer else [chat.no_answer_card(message_text(message))]
 
 
 @bot.tree.context_menu(name="Ask GarlicBot")
@@ -351,6 +351,41 @@ async def on_interaction(interaction: discord.Interaction):
     # Slash commands and the other buttons are handled by discord.py itself.
     if queue_alerts.is_alert_button(interaction):
         await queue_alerts.button_pressed(interaction)
+    elif interaction.type == discord.InteractionType.component and (interaction.data or {}).get("custom_id") == chat.RETRY_ID:
+        await _retry_pressed(interaction)
+
+
+_retrying: set[int] = set()  # cards with a new try in progress
+
+
+async def _retry_pressed(interaction: discord.Interaction) -> None:
+    """"Try again" under a card without an answer: asks the same question once more."""
+    sent = interaction.message
+    if sent.id in _retrying:
+        await interaction.response.defer()
+        return
+    _retrying.add(sent.id)
+    try:
+        question = await chat.replied_to(sent)
+        if question is None:
+            await interaction.response.edit_message(view=bot_card("That question was deleted, so I can't answer it any more."))
+            return
+        if interaction.user.id != question.author.id and not is_staff(interaction.user):
+            await interaction.response.send_message(
+                view=bot_card("Only the member who asked can try again. Mention me with your own question."), ephemeral=True)
+            return
+        await interaction.response.edit_message(
+            view=bot_card("🔄 Trying again…", mention=chat.mentions([question.author])),
+            allowed_mentions=discord.AllowedMentions.none())
+        text = _without_bot_mention(question.content, _bot_role_id(interaction.guild)) or await _question_without_text(question)
+        try:
+            await chat.retry_answer(question, text, bot.user, sent)
+        except Exception:
+            # Never leave "Trying again" on screen.
+            await sent.edit(view=chat.no_answer_card(text, retry=True), allowed_mentions=discord.AllowedMentions.none())
+            raise
+    finally:
+        _retrying.discard(sent.id)
 
 
 def _channel_ref(guild, name: str) -> str:
@@ -366,7 +401,7 @@ async def on_member_join(member: discord.Member):
             "Welcome to GarlicSaves!",
             f"Hey {member.mention}, you're member **#{member.guild.member_count:,}**.",
             f"Grab the latest tools and updates in {_channel_ref(member.guild, 'announcements')}. "
-            f"Need help? Ask in {_channel_ref(member.guild, config.HELP_CHANNEL)}.",
+            f"Need help? Mention {bot.user.mention} with your question, in your language.",
             color=Colors.BRAND,
             thumbnail=member.display_avatar.url,
             links=[Link("garlicsaves.com", config.SITE_URL, "🧄")],
@@ -529,14 +564,16 @@ async def _set_who_it_is_for(message: discord.Message, text: str) -> None:
     answer_for.set((tuple(helped), is_staff(message.author)))
 
 
+def _without_bot_mention(text: str, role_id: int | None) -> str:
+    text = text.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
+    return (text.replace(f"<@&{role_id}>", "") if role_id else text).strip()
+
+
 async def _answer_mention(message: discord.Message, text: str) -> bool:
     role_id = _bot_role_id(message.guild)
     if not _addressed_to_bot(message, role_id):
         return False
-    clean = text.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
-    if role_id:
-        clean = clean.replace(f"<@&{role_id}>", "")
-    clean = clean.strip()
+    clean = _without_bot_mention(text, role_id)
     # Reserve a message before any await/background reply, including in mod-log.
     now = time.monotonic()
     for key in list(_answered_mentions):

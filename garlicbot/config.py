@@ -44,13 +44,14 @@ OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 OLLAMA_MODEL = "qwen3:8b"
 OLLAMA_CONTEXT_LIMIT = 400_000
 
+FREE_QUEUE_LIMIT = _env_int("GARLICBOT_FREE_QUEUE_LIMIT", 500)  # shared by all free users, 0 hides the bar
 AI_DEADLINE = _env_int("GARLICBOT_AI_DEADLINE", 150)  # seconds for all providers together
 
 # Server layout
 LOG_CHANNEL_NAME = "mod-log"
-HELP_CHANNEL = "issues-and-help"
+HELP_CHANNEL = os.environ.get("GARLICBOT_HELP_CHANNEL", "issues-and-help")  # tickets start here, when it exists
 FEEDBACK_CHANNEL = os.environ.get("GARLICBOT_FEEDBACK_CHANNEL", "ai-logs")  # answers marked with a red X
-SUMMARY_CHANNELS = ["issues-and-help", "testing", "general", "saves"]
+SUMMARY_CHANNELS = [HELP_CHANNEL, "testing", "general", "saves"]
 WELCOME_CHANNEL_ID = _env_int("GARLICBOT_WELCOME_CHANNEL_ID", 1576283430902173736)
 MODDED_OUTFITS_CHANNEL_ID = _env_int("GARLICBOT_MODDED_OUTFITS_CHANNEL_ID", 1576773753671655454)
 QUEUE_STATUS_CHANNEL = os.environ.get("GARLICBOT_STATUS_CHANNEL_NAME", "queue-status")
@@ -81,6 +82,7 @@ LOG_FILE = os.path.expanduser(os.environ.get("GARLICBOT_LOG_FILE", "~/.garlic_di
 SITE_URL = "https://garlicsaves.com"
 STATUS_URL = f"{SITE_URL}/api/v1/stats"
 STATS_PAGE_URL = f"{SITE_URL}/stats"
+SUPPORT_URL = f"{SITE_URL}/about#help"
 PRIORITY_URL = "https://garlicsaves.com/plans/priority"
 ERROR_LOOKUP_URL = f"{SITE_URL}/tools/error-lookup"
 ERROR_SEARCH_API = f"{SITE_URL}/tools/api/error-search"

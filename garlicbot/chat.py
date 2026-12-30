@@ -7,11 +7,13 @@ import sqlite3
 import tempfile
 import time
 from contextlib import asynccontextmanager, closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import discord
+from discord import ui
 
 from . import ai, config, feedback, knowledge, outage, queue_monitor, wiki
 from .answers import answer_cards, bot_card, without_opening_mentions
@@ -28,8 +30,24 @@ from .prompts import (
     REACT_PROMPT,
 )
 from .support import ENGLISH_WORDS, help_wanted, maybe_not_english
-from .ui import FOOTER_RE, answer_for, message_text, reply_card, send_card
+from .ui import (
+    AI_FOOTER,
+    FOOTER_RE,
+    NO_PINGS,
+    WIKI_LINK,
+    Colors,
+    Link,
+    answer_for,
+    bullet_list,
+    card,
+    link_button,
+    message_text,
+    reply_card,
+    send_card,
+    with_footer,
+)
 
+RETRY_ID = "garlicbot:ai:retry"
 SUMMARY_RE = re.compile(r"\b(summar|recap|report|issues?\s+reported|what.+reported|digest)\b", re.I)
 LEAKED_MARKUP_RE = re.compile(r"</?(?:result|antml:[a-z_]+|function_calls?|invoke)[^>]*>")
 ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\ufeff]")
@@ -58,22 +76,37 @@ POST_WORDS_RE = re.compile(r"\b(?:ask|tell|say|post|send|write|announce|message|
 _last_react = 0.0
 
 
-def no_answer_text(guild=None, question="") -> str:
-    """No AI provider answered. Says so, and never guesses an answer from keywords."""
-    help_channel = discord.utils.get(getattr(guild, "text_channels", None) or [], name=config.HELP_CHANNEL)
-    where = f"<#{help_channel.id}>" if help_channel else f"#{config.HELP_CHANNEL}"
-    terms = knowledge.word_set(question)
+def no_answer_card(question="", *, mention="", retry=False):
+    """No AI provider answered. Says so with somewhere to go next, and never guesses an answer from keywords.
+
+    retry: add "Try again". It needs the card to be a reply to the question, see retry_answer.
+    """
+    view = ui.LayoutView(timeout=None)
+    if mention:
+        view.add_item(ui.TextDisplay(mention))
+    actions = [ui.Button(label="Try again", emoji="🔄", style=discord.ButtonStyle.primary, custom_id=RETRY_ID)] if retry else []
+    terms = wiki.question_words(question)
     if "cloud" in terms and terms & {"backup", "storage", "upload", "restore", "quota"}:
-        return ("For GarlicSaves cloud backups, open [My Backups](https://garlicsaves.com/cloud). "
-                "In GarlicTransfer, check Settings → Priority Queue for your cloud access, then use "
-                "Library → Actions → Upload to cloud. For account-specific help, use "
-                "[support](https://garlicsaves.com/about#help).")
-    topics = wiki.pick(question, limit=1)
-    if topics:
-        topic = topics[0]
+        text = ("Open **My Backups** on GarlicSaves. In GarlicTransfer, check **Settings → Priority Queue** for your "
+                "cloud access, then use **Library → Actions → Upload to cloud**.")
+        return with_footer(card("☁️ GarlicSaves cloud backups", text, color=Colors.INFO, actions=actions, view=view, links=[
+            Link("My Backups", f"{config.SITE_URL}/cloud", "☁️"), Link("Support", config.SUPPORT_URL, "💬")]), AI_FOOTER)
+    guides = []
+    for topic in wiki.pick(question, limit=5):
         if terms & knowledge.word_set(topic.title) or len(terms & knowledge.word_set(topic.text)) >= 2:
-            return f"I don't have an answer right now. This wiki guide may help: {topic.url} You can also ask in {where}."
-    return f"I don't have an answer right now. Check the wiki ({config.WIKI_URL}) or ask in {where}."
+            guides.append(Link(topic.title, topic.url))
+    # The page of the subject first, then pages that only talk about it.
+    guides.sort(key=lambda guide: not terms & knowledge.word_set(guide.label))
+    guides = guides[:2]
+    text = "My AI didn't answer in time. "
+    text += "Press **Try again**, or " if retry else "Ask me again in a minute, or "
+    text += ("open a guide that may help:" if len(guides) == 1 else "open one of these guides:" if guides
+             else "search the wiki.")
+    # Titles of guides are too long for buttons on a phone.
+    listed = bullet_list(f"[{guide.label}]({guide.url})" for guide in guides)
+    buttons = ([] if guides else [WIKI_LINK]) + [Link("Support", config.SUPPORT_URL, "💬")]
+    return with_footer(card("🧄 I need a second try", text, listed,
+                            ui.ActionRow(*actions, *map(link_button, buttons)), color=Colors.WARN, view=view), AI_FOOTER)
 
 
 @asynccontextmanager
@@ -235,38 +268,77 @@ async def private_answer(selected: discord.Message, asker, bot_user) -> str:
     return answer
 
 
+@dataclass
+class _Answer:
+    text: str
+    problem: str
+    topic: str  # the question with the message it replies to, to find a guide
+    helped: list
+    about: object  # the message with the problem
+    images: bool
+
+
+async def _answer(message, text: str, bot_user, is_modlog: bool) -> _Answer:
+    original = await replied_to(message)
+    context = await _context(message, text, original, bot_user, is_modlog)
+    helped = helped_members(message, text, original, bot_user)
+    source = original if original and has_images(original) and not has_images(message) else message
+    topic = text + " " + (message_text(original) if original else "")
+    with tempfile.TemporaryDirectory(prefix="garlicbot_images_") as folder:
+        # The AI may only read inside this folder, so it holds nothing else.
+        images = await download_images(source, os.path.realpath(folder))
+        await wiki.refresh()
+        answer = await _ask(message, text, context, images, bot_user, is_modlog, topic, helped)
+    answer, problem = outage.split_label(answer)
+    about = original if original and original.author.id != bot_user.id and (helped or source is original) else message
+    return _Answer(answer, problem, topic, helped, about, bool(images))
+
+
+async def _note(message, result: _Answer) -> None:
+    author = result.helped[0] if result.helped else result.about.author
+    await outage.note_answer(message, author, result.text, result.problem, result.images)
+
+
 async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool = False) -> None:
     if not claim_ai_message(bot_user.id, message.id):
         log.info("Skipping duplicate or unclaimed AI message %s", message.id)
         return
     if await already_replied(message, bot_user):
         return
-    original = await replied_to(message)
-    context = await _context(message, text, original, bot_user, is_modlog)
-    helped = helped_members(message, text, original, bot_user)
-    with tempfile.TemporaryDirectory(prefix="garlicbot_images_") as folder:
-        async with _typing(message.channel):
-            # The AI may only read inside this folder, so it holds nothing else.
-            source = original if original and has_images(original) and not has_images(message) else message
-            images = await download_images(source, os.path.realpath(folder))
-            await wiki.refresh()
-            topic = text + " " + (message_text(original) if original else "")
-            answer = await _ask(message, text, context, images, bot_user, is_modlog, topic, helped)
-    answer, problem = outage.split_label(answer)
+    async with _typing(message.channel):
+        result = await _answer(message, text, bot_user, is_modlog)
     if await already_replied(message, bot_user):
         return
     try:
-        if answer:
-            await _publish(message, text, answer, bot_user, helped)
+        if result.text:
+            await _publish(message, text, result.text, bot_user, result.helped)
         else:
             log.warning("No usable AI answer for message %s", message.id)
-            await reply_card(message, bot_card(no_answer_text(message.guild, topic), mention=mentions([message.author])),
+            # A card for somebody else is not a reply, so it could not find the question again.
+            retry = not answer_for.get()[0]
+            await reply_card(message, no_answer_card(result.topic, mention=mentions([message.author]), retry=retry),
                              allowed_mentions=pings([message.author]))
     except discord.HTTPException as exc:
         log.warning("chat reply failed: %s", exc)
-    if answer and not is_modlog:
-        about = original if original and original.author.id != bot_user.id and (helped or source is original) else message
-        await outage.note_answer(message, helped[0] if helped else about.author, answer, problem, bool(images))
+    if result.text and not is_modlog:
+        await _note(message, result)
+
+
+async def retry_answer(message: discord.Message, text: str, bot_user, sent) -> None:
+    """"Try again" on a no_answer_card: the answer replaces that card. sent is the message with the card."""
+    is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
+    result = await _answer(message, text, bot_user, is_modlog)
+    mention = mentions([message.author])
+    if not result.text:
+        await sent.edit(view=no_answer_card(result.topic, mention=mention, retry=True), allowed_mentions=NO_PINGS)
+        return
+    first, *rest = answer_cards(without_opening_mentions(result.text, [message.author]), mention)
+    await sent.edit(view=first, allowed_mentions=NO_PINGS)
+    for view in rest:
+        sent = await send_card(message.channel, view, footer=False)
+    await feedback.ask(sent)
+    if not is_modlog:
+        await _note(message, result)
 
 
 async def _ask(message, text, context, images, bot_user, is_modlog, topic="", helped=()) -> str:

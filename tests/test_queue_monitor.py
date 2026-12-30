@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import discord
 
-from garlicbot import queue_monitor, tickets
+from garlicbot import queue_monitor, status, tickets
 from garlicbot.status import StatusResult
 from garlicbot.ui import Colors, view_color, view_links, view_text
 
@@ -86,12 +86,12 @@ class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
         view = queue_monitor.monitor_card(StatusResult(True, 0.2, 200, self.STATS), state, now=1000)
         text = view_text(view)
         self.assertIn("Updated <t:1000:R>", text)
-        self.assertIn("🟡 Free queue · Busy\n**1,131** waiting · **27** running", text)
-        self.assertIn("Priority queue · Open\n**2** waiting · **1** running", text)
+        self.assertIn("🟡 Free queue\n**Busy**\n**1,131** waiting · **27** running", text)
+        self.assertIn("Priority queue\n**Open** · **2** waiting · **1** running", text)
         self.assertIn("🟢 **Encrypt** · `1.25s` · avg `1.08s`", text)
         self.assertIn("🔴 **Decrypt** · failed", text)
         self.assertIn("⚪ **Resign** · not tested yet", text)
-        self.assertIn("**152** saves per minute", text)
+        self.assertIn("**152** saves/min", text)
         self.assertEqual(view_links(view), ["https://garlicsaves.com/stats", "https://garlicsaves.com/plans/priority",
                                             "https://wiki.garlicsaves.com"])
         self.assertLess(view.total_children_count, 40)
@@ -100,14 +100,35 @@ class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
         for stats in ({"free_queued": None, "priority_queued": None, "stats": None}, {}):
             text = view_text(queue_monitor.monitor_card(StatusResult(True, 0.2, 200, stats), {}))
             self.assertNotIn("None", text)
-            self.assertIn("⚪ Free queue · Unknown\n**—** waiting", text)
+            self.assertIn("⚪ Free queue\n**Unknown**\n**—** waiting", text)
 
     def test_closed_queue_is_red_and_shows_when_it_reopens(self):
         stats = dict(self.STATS, free_queue_closed=True, free_queue_reopen_in=600)
         view = queue_monitor.monitor_card(StatusResult(True, 0.2, 200, stats), {})
-        self.assertIn("🔴 Free queue · Closed", view_text(view))
+        self.assertIn("🔴 Free queue\n**Paused**", view_text(view))
         self.assertRegex(view_text(view), r"Reopens <t:\d+:R>")
         self.assertEqual(view_color(view), Colors.ERROR)
+
+    def test_capacity_bar(self):
+        def bar(queued, running=0):
+            return status.capacity_bar({"free_queued": queued, "free_running": running})
+
+        self.assertEqual(bar(0), "▱▱▱▱▱▱▱▱▱▱ 0 / 500 jobs")
+        self.assertEqual(bar(3, 8), "▰▱▱▱▱▱▱▱▱▱ 11 / 500 jobs")
+        self.assertEqual(bar(200, 50), "▰▰▰▰▰▱▱▱▱▱ 250 / 500 jobs")
+        self.assertEqual(bar(600), "▰▰▰▰▰▰▰▰▰▰ 600 / 500 jobs")
+        self.assertEqual(bar(None), "")
+        with patch.object(status.config, "FREE_QUEUE_LIMIT", 0):
+            self.assertEqual(bar(3), "")
+
+    def test_buttons_are_inside_the_card(self):
+        view = queue_monitor.monitor_card(StatusResult(True, 0.2, 200, self.STATS), {})
+        container, = view.children
+        sections = [item for item in container.children if isinstance(item, discord.ui.Section)]
+        self.assertEqual([section.accessory.label for section in sections], ["Refresh", "Notify me"])
+        # Long lines beside a button wrap on a phone.
+        for section in sections:
+            self.assertLess(max(map(len, section.children[0].content.split("\n"))), 30)
 
     def test_outage_card(self):
         self.assertIn("HTTP 502", view_text(queue_monitor.monitor_card(StatusResult(False, 1, 502), {})))

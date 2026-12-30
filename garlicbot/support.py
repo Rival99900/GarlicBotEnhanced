@@ -164,7 +164,7 @@ def network_setup_card():
         "Windows network setup for GarlicTransfer",
         numbered(NETWORK_SETUP_STEPS),
         SEP,
-        "Still stuck? Post the exact error code and your GarlicTransfer version in #issues-and-help.",
+        "Still stuck? Mention me with the exact error code and your GarlicTransfer version.",
         color=Colors.INFO,
     )
 

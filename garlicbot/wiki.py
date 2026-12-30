@@ -168,9 +168,18 @@ async def refresh() -> None:
         log.info("loaded %d wiki topics (%d chars)", len(topics), sum(len(topic.text) for topic in topics))
 
 
+HOW_MUCH_RE = re.compile(r"\bhow (?:often|many)\b|\blimits?\b|\b(?:per|a|each|every) (?:day|hour|week)\b|\bdaily\b", re.I)
+
+
+def question_words(question: str) -> set[str]:
+    """The words to look for. "how often can I use it" is about the limits of the free queue."""
+    words = word_set(question)
+    return words | word_set("free queue limits") if HOW_MUCH_RE.search(question) else words
+
+
 def pick(question: str, limit: int = MAX_PICKED) -> list[Topic]:
     """The topics closest to the question. Words in a title count double."""
-    wanted = word_set(question)
+    wanted = question_words(question)
     if not wanted or not _topics:
         return []
     bags = [(topic, word_set(topic.title), word_set(f"{topic.title} {topic.text}")) for topic in _topics]

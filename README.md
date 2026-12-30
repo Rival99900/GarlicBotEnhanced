@@ -46,7 +46,7 @@ Members can also mention the bot: `@GarlicBot queue` points to the live queue, `
 
 ### 📊 Live queue
 
-One message in `#queue-status` shows both queues, test save times, workers and rates. The bot creates the channel if it is missing.
+One message in `#queue-status` shows both queues, how full the free queue is, test save times, workers and rates. The bot creates the channel if it is missing.
 
 - `GARLICBOT_QUEUE_MONITOR=1` turns it on.
 - `GARLICBOT_QUEUE_CANARY=1` also times a real encrypt, decrypt and resign job at each refresh. It needs a worker key and a test save.
@@ -56,11 +56,11 @@ See [`poc/70-queue-monitor.conf`](poc/70-queue-monitor.conf) for a systemd examp
 
 ### 🔔 Queue alerts
 
-**Notify me** on the queue cards sends one private message when the closed free queue reopens. While the queue is open it only says so, and no message is sent. Pressing it again turns the alert off, and it ends after 24 hours.
+**Notify me**, inside the queue cards, sends one private message when the closed free queue reopens. While the queue is open it only says so, and no message is sent. Pressing it again turns the alert off, and it ends after 24 hours.
 
 ### 🤖 AI answers
 
-Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallback, Kimi, Ollama. If none does, the bot says it has no answer.
+Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallback, Kimi, Ollama. A question gets a second try when they fail at once. If none answers, the card has a **Try again** button and links to the wiki pages that fit.
 
 - Answers use the language of the message.
 - The [wiki](https://wiki.garlicsaves.com/) is read once an hour. The AI gets the topics that fit the question and links to them.
@@ -90,7 +90,7 @@ It stays off until `GARLICBOT_FREE_SAVE=1` and a GarlicSaves key are set. See [`
 
 ### 🎫 Tickets
 
-A member without a role who writes in `#issues-and-help` gets a ticket thread with a category menu and a **Close ticket** button. A number, a category name or `!close` works too. Inactive tickets are archived after 24 hours (queue questions) or 48 hours.
+A member without a role who writes in the help channel (`GARLICBOT_HELP_CHANNEL`) gets a ticket thread with a category menu and a **Close ticket** button. A number, a category name or `!close` works too. Inactive tickets are archived after 24 hours (queue questions) or 48 hours.
 
 `GARLICBOT_FORUM_CLEANUP=1` also archives forum posts without activity for `GARLICBOT_FORUM_INACTIVE_DAYS` days.
 
@@ -133,6 +133,7 @@ Only `DISCORD_BOT_TOKEN` is required.
 
 | Variable | Default | |
 |---|---|---|
+| `GARLICBOT_HELP_CHANNEL` | `issues-and-help` | Where tickets start. Without this channel there are no tickets |
 | `GARLICBOT_WELCOME_CHANNEL_ID` | GarlicSaves channel | Welcome messages |
 | `GARLICBOT_MODDED_OUTFITS_CHANNEL_ID` | GarlicSaves forum | Posts need a screenshot |
 | `GARLICBOT_MOD_REQUEST_BOTS` | none | Bot IDs allowed to ask for a mute |
@@ -151,6 +152,7 @@ Only `DISCORD_BOT_TOKEN` is required.
 
 | Variable | Default | |
 |---|---|---|
+| `GARLICBOT_FREE_QUEUE_LIMIT` | `500` | Size of the free queue for the bar on the cards, `0` hides it |
 | `GARLICBOT_QUEUE_MONITOR` | `0` | Live queue message |
 | `GARLICBOT_STATUS_CHANNEL_NAME` | `queue-status` | Its channel |
 | `GARLICBOT_QUEUE_MONITOR_STATE` | `~/.garlic_queue_monitor.json` | Its state |
