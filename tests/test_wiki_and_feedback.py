@@ -36,6 +36,14 @@ class WikiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(topics[0].url, "https://wiki.garlicsaves.com/")
         self.assertEqual(wiki.parse("<html>maintenance</html>"), ())
 
+    def test_cloud_backup_help_takes_precedence_over_unrelated_wiki_hits(self):
+        topic = wiki.Topic("error-codes", "Errors", "cloud backups")
+        with patch.object(wiki, "_topics", (topic,)):
+            for question in ("Cloud backups GarlicTransfer", "cloud storage", "upload to cloud"):
+                text = chat.no_answer_text(None, question)
+                self.assertIn("https://garlicsaves.com/cloud", text)
+                self.assertNotIn("error-codes", text)
+
     def test_offline_links_stay_on_the_wiki(self):
         with patch.object(wiki, "_topics", wiki.parse(PAGE)):
             self.assertIn("https://wiki.garlicsaves.com/resign/", chat.no_answer_text(None, "target profile"))

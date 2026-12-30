@@ -62,10 +62,15 @@ def no_answer_text(guild=None, question="") -> str:
     """No AI provider answered. Says so, and never guesses an answer from keywords."""
     help_channel = discord.utils.get(getattr(guild, "text_channels", None) or [], name=config.HELP_CHANNEL)
     where = f"<#{help_channel.id}>" if help_channel else f"#{config.HELP_CHANNEL}"
+    terms = knowledge.word_set(question)
+    if "cloud" in terms and terms & {"backup", "storage", "upload", "restore", "quota"}:
+        return ("For GarlicSaves cloud backups, open [My Backups](https://garlicsaves.com/cloud). "
+                "In GarlicTransfer, check Settings → Priority Queue for your cloud access, then use "
+                "Library → Actions → Upload to cloud. For account-specific help, use "
+                "[support](https://garlicsaves.com/about#help).")
     topics = wiki.pick(question, limit=1)
     if topics:
         topic = topics[0]
-        terms = knowledge.word_set(question)
         if terms & knowledge.word_set(topic.title) or len(terms & knowledge.word_set(topic.text)) >= 2:
             return f"I don't have an answer right now. This wiki guide may help: {topic.url} You can also ask in {where}."
     return f"I don't have an answer right now. Check the wiki ({config.WIKI_URL}) or ask in {where}."
