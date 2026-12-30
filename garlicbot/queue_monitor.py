@@ -19,7 +19,7 @@ import discord
 from . import config
 from .config import log
 from .status import StatusResult, count, fetch_status, queue_state
-from .ui import SEP, Colors, Link, card, subtext
+from .ui import SEP, WIKI_LINK, Colors, Link, card, subtext, with_alert_button, with_footer
 
 OPERATIONS = ("encrypt", "decrypt", "resign")
 CANARY_TIMEOUT = 90
@@ -180,10 +180,10 @@ def monitor_card(result: StatusResult, state: dict, now: int | None = None):
     updated = subtext(f"Updated <t:{now}:R> · refreshes every {REFRESH_MINUTES} minutes")
     if not result.ok:
         detail = f"answered **HTTP {result.http_status}**" if result.http_status else "can't be reached"
-        return card("🧄 GarlicSaves live queue", updated, SEP,
+        return with_footer(card("🧄 GarlicSaves live queue", updated, SEP,
                     f"### 🔴 No live numbers\nThe GarlicSaves statistics {detail} right now.",
                     _buttons(view, Link("Open GarlicSaves", config.SITE_URL, "🧄")),
-                    color=Colors.ERROR, view=view)
+                    color=Colors.ERROR, view=view))
     stats = result.stats
     blocks: list = [updated, SEP, _queue_block(stats), _priority_block(stats)]
     canary = state.get("canary") if isinstance(state.get("canary"), dict) else {}
@@ -193,10 +193,10 @@ def monitor_card(result: StatusResult, state: dict, now: int | None = None):
         blocks += [SEP, "### ⏱️ Test saves\n" + "\n".join(
             operation_line(operation, results.get(operation), history.get(operation)) for operation in OPERATIONS)]
     blocks += [SEP, _activity_block(stats),
-               _buttons(view, Link("Stats", config.STATS_PAGE_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡"))]
+               _buttons(view, Link("Stats", config.STATS_PAGE_URL, "📊"), Link("Priority", config.PRIORITY_URL, "⚡"), WIKI_LINK)]
     failing = [operation for operation in OPERATIONS if results.get(operation) and not results[operation].get("ok")]
     color = Colors.ORANGE if failing else queue_state(stats).color
-    return card("🧄 GarlicSaves live queue", *blocks, color=color, view=view)
+    return with_footer(with_alert_button(card("🧄 GarlicSaves live queue", *blocks, color=color, view=view)))
 
 
 def status_location(guild) -> tuple[str, str] | None:
@@ -225,8 +225,8 @@ def pointer_card(location: tuple[str, str], result: StatusResult):
             line += f" Reopens <t:{state.reopens_at}:R>."
     else:
         title, color, line = "🔴 No live numbers right now", Colors.ERROR, "The GarlicSaves statistics didn't answer."
-    return card(title, f"{line}\nFollow the queue live in {mention}.", color=color,
-                links=[Link("Open live queue", url, "📊")])
+    return with_alert_button(card(title, f"{line}\nFollow the queue live in {mention}.", color=color,
+                links=[Link("Open live queue", url, "📊"), WIKI_LINK]))
 
 
 def _canary_source(operation: str) -> Path:

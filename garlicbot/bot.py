@@ -1,9 +1,9 @@
 """The Discord client and the message router.
 
-on_message checks, in order: modded-outfits posts, ticket commands, iOS
-diagnostic codes, ticket replies, new tickets, begging timeouts, canned support
-answers, @mentions (error codes or AI chat), then silent moderation. The first
-handler that answers ends the routing.
+on_message checks, in order: modded-outfits posts, ticket commands, repeated
+messages, iOS diagnostic codes, ticket replies, new tickets, begging timeouts,
+canned support answers, @mentions (error codes or AI chat), then silent
+moderation. The first handler that answers ends the routing.
 """
 from __future__ import annotations
 
@@ -24,18 +24,23 @@ from . import (
     chat,
     config,
     emoji_import,
+    feedback,
     free_save,
     moderation,
+    outage,
     playstation_errors,
+    queue_alerts,
     queue_monitor,
+    spam,
     support,
     tickets,
 )
+from .answers import answer_cards, bot_card
 from .config import log
 from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
 from .members import has_priority, has_roles, is_staff
-from .status import closed_message, fetch_status, save_closed_message, status_card
-from .ui import Colors, Link, card, reply_card, send_card
+from .status import closed_message, save_closed_message, status_card
+from .ui import Colors, Link, answer_for, card, message_text, reply_card, send_card, with_footer
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -49,6 +54,7 @@ free_save.register(bot)
 
 _mention_cooldowns: dict[int, float] = {}
 _answered_mentions: dict[int, float] = {}
+_asked_what: dict[int, float] = {}
 _background: set[asyncio.Task] = set()
 
 
@@ -74,7 +80,7 @@ def run_in_background(coroutine) -> asyncio.Task:
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def priority_command(interaction: discord.Interaction):
-    await interaction.response.send_message(view=support.priority_card(), allowed_mentions=discord.AllowedMentions.none())
+    await interaction.response.send_message(view=with_footer(support.priority_card()), allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.tree.command(name="queue_message", description="Edit the closed free queue message")
@@ -101,15 +107,16 @@ async def queue_message_command(interaction: discord.Interaction, message: str |
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def help_command(interaction: discord.Interaction):
-    await interaction.response.send_message(view=card(
+    await interaction.response.send_message(view=with_footer(card(
         "GarlicBot - Help",
         "`/priority` Priority plans and link\n"
         "`/error` meaning of a PlayStation or GarlicTransfer code\n"
         + ("`/free-save` private save jobs, in my DMs\n" if free_save.ENABLED else "")
         + "`/addemoji` add up to 50 emojis (needs Create Expressions)",
         "Mention me with a question for anything else, in your language. "
-        "Mention me with `queue` for the live queue.",
-        color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL)]),
+        "Mention me with `queue` for the live queue.\n"
+        "Or right-click a message (hold it on a phone) > **Apps** > **Ask GarlicBot**: only you see the answer.",
+        color=Colors.INFO, links=[Link("GarlicSaves", config.SITE_URL), Link("Wiki", config.WIKI_URL)])),
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -121,15 +128,50 @@ async def error_command(interaction: discord.Interaction, code: str):
     if GT_ERROR_RE.fullmatch(code):
         entry = gt_diagnostics.get(code)
         view = response_view(entry) if entry else card("Unknown GarlicTransfer code", "Check the exact diagnostic code.", color=Colors.MUTED)
-        await interaction.response.send_message(view=view, allowed_mentions=discord.AllowedMentions.none())
+        await interaction.response.send_message(view=with_footer(view), allowed_mentions=discord.AllowedMentions.none())
         return
     found = playstation_errors.find_code(code)
     if not found or found.upper() != code:
         await interaction.response.send_message("Enter an exact error code, such as CE-108255-1 or GT-AUTH-001.", ephemeral=True)
         return
     await interaction.response.defer(thinking=True)
-    await interaction.followup.send(view=await playstation_errors.error_reply(found),
+    await interaction.followup.send(view=with_footer(await playstation_errors.error_reply(found)),
                                     allowed_mentions=discord.AllowedMentions.none())
+
+
+async def _private_cards(message: discord.Message, asker) -> list:
+    code = GT_ERROR_RE.search(message.content or "")
+    if code and (entry := gt_diagnostics.get(code[0].upper())):
+        return [with_footer(response_view(entry))]
+    if code := playstation_errors.find_code(message.content or ""):
+        return [with_footer(await playstation_errors.error_reply(code))]
+    if not chat.has_images(message) and (
+            support.queue_question(message.content or "") or autoresponse.about_queue(message.content or "")):
+        # The AI does not have the live numbers.
+        result = await autoresponse.cached_status(autoresponse.load())
+        return [with_footer(status_card(result, show_priority=not has_priority(asker)))]
+    answer = await chat.private_answer(message, asker, bot.user)
+    return answer_cards(answer) if answer else [bot_card(chat.no_answer_text(message.guild, message_text(message)))]
+
+
+@bot.tree.context_menu(name="Ask GarlicBot")
+@app_commands.guild_only()
+async def ask_garlicbot(interaction: discord.Interaction, message: discord.Message):
+    """Right-click a message > Apps > Ask GarlicBot. Shares the cooldown of the mentions."""
+    now = time.time()
+    wait = config.MENTION_COOLDOWN - (now - _mention_cooldowns.get(interaction.user.id, 0))
+    if wait > 0:
+        await interaction.response.send_message(view=bot_card(f"Try again in {int(wait) + 1} seconds."), ephemeral=True)
+        return
+    if not message_text(message).strip() and not chat.has_images(message):
+        await interaction.response.send_message(
+            view=bot_card("There is no text or screenshot in that message that I can read."), ephemeral=True)
+        return
+    _mention_cooldowns[interaction.user.id] = now
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    for view in await _private_cards(message, interaction.user):
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    log.info("  private answer for %s in #%s", interaction.user.display_name, message.channel)
 
 
 def ai_status_card():
@@ -139,7 +181,9 @@ def ai_status_card():
         status = "Cooling down" if state["retry_at"] > now else "Last call failed" if state["streak"] else "Last call succeeded"
         lines.append(f"**{name}** - {status} | OK: {state['success']} | Failed: {state['failure']}")
     totals = "\n".join(f"{key.replace('_', ' ').capitalize()}: {value}" for key, value in sorted(ai.ai_counts.items()))
+    good, bad = feedback.totals()
     return card("GarlicBot - AI status", "\n".join(lines) or "No provider attempts recorded yet.",
+                f"**Votes in 90 days** - {feedback.GOOD} {good} | {feedback.BAD} {bad}",
                 totals or "No requests recorded yet.", "Statistics are since the current process started.", color=Colors.INFO)
 
 
@@ -150,7 +194,7 @@ async def ai_status_command(interaction: discord.Interaction):
     if not autoresponse.editor_authorized(interaction):
         await interaction.response.send_message("Not authorized.", ephemeral=True)
         return
-    await interaction.response.send_message(view=ai_status_card(), ephemeral=True,
+    await interaction.response.send_message(view=with_footer(ai_status_card()), ephemeral=True,
                                             allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -194,6 +238,10 @@ async def on_ready():
         forum_cleanup.start()
     if config.QUEUE_MONITOR_ENABLED and not queue_status_refresh.is_running():
         queue_status_refresh.start()
+    if not feedback_cleanup.is_running():
+        feedback_cleanup.start()
+    if not queue_alert_check.is_running():
+        queue_alert_check.start()
 
 
 @bot.event
@@ -218,6 +266,7 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 
 
 async def _tell(interaction: discord.Interaction, view) -> None:
+    with_footer(view)
     try:
         if interaction.response.is_done():
             await interaction.followup.send(view=view, ephemeral=True)
@@ -225,6 +274,16 @@ async def _tell(interaction: discord.Interaction, view) -> None:
             await interaction.response.send_message(view=view, ephemeral=True)
     except discord.HTTPException:
         pass
+
+
+@bot.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
+    await feedback.reaction_added(payload, bot)
+
+
+@bot.event
+async def on_raw_reaction_remove(payload: discord.RawReactionActionEvent):
+    await feedback.reaction_removed(payload, bot)
 
 
 @tasks.loop(hours=1)
@@ -266,6 +325,34 @@ async def before_queue_status_refresh():
     await bot.wait_until_ready()
 
 
+@tasks.loop(hours=1)
+async def feedback_cleanup():
+    try:
+        feedback.prune()
+    except Exception:
+        log.exception("feedback cleanup failed")
+
+
+@tasks.loop(minutes=1)
+async def queue_alert_check():
+    try:
+        await queue_alerts.check(bot)
+    except Exception:  # noqa: BLE001 - the loop must survive any failure
+        log.exception("queue alert check failed")
+
+
+@queue_alert_check.before_loop
+async def before_queue_alert_check():
+    await bot.wait_until_ready()
+
+
+@bot.event
+async def on_interaction(interaction: discord.Interaction):
+    # Slash commands and the other buttons are handled by discord.py itself.
+    if queue_alerts.is_alert_button(interaction):
+        await queue_alerts.button_pressed(interaction)
+
+
 def _channel_ref(guild, name: str) -> str:
     channel = discord.utils.get(getattr(guild, "text_channels", []), name=name)
     return channel.mention if channel else f"#{name}"
@@ -302,12 +389,12 @@ async def _enforce_outfit_screenshot(message: discord.Message) -> bool:
            for attachment in message.attachments):
         return False
     try:
-        await message.author.send(view=card(
+        await message.author.send(view=with_footer(card(
             "Screenshot required",
             "Your modded-outfits post was removed because a screenshot is required. "
             "Please create the post again with an image attached.",
             color=Colors.WARN,
-        ))
+        )))
     except discord.HTTPException:
         pass
     try:
@@ -336,21 +423,28 @@ async def _canned_answer(message: discord.Message, text: str) -> bool:
         return True
     if await autoresponse.respond(message, text):
         return True
+    settings = autoresponse.load()
     if support.PPR_DELAY_RE.search(text):
-        await reply_card(message, status_card(await fetch_status(), ppr_delay=True, show_priority=not has_priority(message.author)))
+        kind = "ppr"
+        view = status_card(await autoresponse.cached_status(settings), ppr_delay=True,
+                           show_priority=not has_priority(message.author))
     elif support.INVALID_API_RE.search(text):
-        await reply_card(message, support.invalid_api_card())
+        kind, view = "invalid_api", support.invalid_api_card()
     elif support.NETWORK_SETUP_RE.search(text):
-        await reply_card(message, support.network_setup_card())
+        kind, view = "network_setup", support.network_setup_card()
     else:
         return False
+    await autoresponse.send_once(message, view, kind, settings, time.monotonic())
     return True
 
 
 def _bot_role_id(guild) -> int | None:
+    """The role Discord made for this bot. It has the bot's name, so people often mention it instead."""
     me = getattr(guild, "me", None)
     for role in getattr(me, "roles", None) or []:
-        if role.managed and role.name.lower() == "garlicbot":
+        if not role.managed:
+            continue
+        if getattr(getattr(role, "tags", None), "bot_id", None) == bot.user.id or role.name.lower() == "garlicbot":
             return role.id
     return None
 
@@ -370,18 +464,24 @@ async def _find_error_code(message: discord.Message, text: str) -> str | None:
     code = playstation_errors.find_code(text)
     if code:
         return code
+    if chat.has_images(message):
+        return None  # the question is about the screenshot, not about an earlier code
     # Only inherit an earlier code when the user is actually asking about it.
-    if not re.fullmatch(r"(?i)\s*(?:what(?:\s+is|\x27s)(?:\s+(?:this|that|it|the error|the code))?|(?:what does|does) (?:this|that|it) mean|(?:this|that) (?:error|code)|error(?: code)?|code|explain(?: this| that| it)?|help)[?!.\s]*", text):
-        if not re.search(r"(?i)\b(?:error|code)\b", text):
-            return None
+    short_question = re.fullmatch(r"(?i)\s*(?:what(?:\s+is|\x27s)(?:\s+(?:(?:this|that|the) (?:error(?: code)?|code)|this|that|it))?|(?:what does|does) (?:this|that|it) mean|(?:this|that) (?:error|code)|error(?: code)?|code|explain(?: this| that| it)?|help)[?!.\s]*", text)
+    if not short_question and not re.search(r"(?i)\b(?:error|code)\b", text):
+        return None
     resolved = getattr(message.reference, "resolved", None) if message.reference else None
     code = playstation_errors.find_code(getattr(resolved, "content", "") or "")
     if code:
         return code
+    if resolved:
+        return None  # they replied to a message without a code: that message is the subject
     if any(word in text.lower() for word in ("error", "code", "what is", "what's")):
         try:
             async for previous in message.channel.history(limit=5, before=message):
-                if not previous.author.bot and previous.content:
+                # "what is this error?" can be about anyone's code, "i keep getting this error" only about their own.
+                if not previous.author.bot and previous.content and (
+                        short_question or previous.author.id == message.author.id):
                     code = playstation_errors.find_code(previous.content)
                     if code:
                         return code
@@ -394,6 +494,41 @@ async def _reply_error_code(message: discord.Message, code: str) -> None:
     await reply_card(message, await playstation_errors.error_reply(code))
 
 
+async def _ask_what_they_need(message: discord.Message) -> None:
+    """A mention without a question. Does not start the cooldown, so they can answer at once."""
+    now = time.monotonic()
+    if now - _asked_what.get(message.author.id, float("-inf")) < config.MENTION_COOLDOWN:
+        return
+    _asked_what[message.author.id] = now
+    await reply_card(message, bot_card(support.what_do_you_need(has_priority(message.author)),
+                                       mention=chat.mentions([message.author])),
+                     allowed_mentions=chat.pings([message.author]))
+
+
+async def _question_without_text(message: discord.Message) -> str:
+    """What an empty mention is about: its screenshot, or the message it replies to."""
+    if chat.has_images(message):
+        return "[no text, only the attached screenshot: explain it and help with it]"
+    original = await chat.replied_to(message)
+    if original and original.author.id != bot.user.id and (original.content or chat.has_images(original)):
+        return chat.ANSWER_THAT_MESSAGE
+    return ""
+
+
+async def _set_who_it_is_for(message: discord.Message, text: str) -> None:
+    """"@bot help tyson": every card of this answer mentions tyson, not the member who asked."""
+    answer_for.set(((), False))
+    if not _addressed_to_bot(message, _bot_role_id(message.guild)):
+        return
+    clean = support.without_mentions(text)
+    original = await chat.replied_to(message)
+    if not clean and not chat.has_images(message) and not [user for user in message.mentions if user.id != bot.user.id
+                                                           and f"<@{user.id}>" in text]:
+        clean = chat.ANSWER_THAT_MESSAGE
+    helped = chat.helped_members(message, clean, original, bot.user)
+    answer_for.set((tuple(helped), is_staff(message.author)))
+
+
 async def _answer_mention(message: discord.Message, text: str) -> bool:
     role_id = _bot_role_id(message.guild)
     if not _addressed_to_bot(message, role_id):
@@ -402,8 +537,6 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     if role_id:
         clean = clean.replace(f"<@&{role_id}>", "")
     clean = clean.strip()
-    if not clean:
-        return True
     # Reserve a message before any await/background reply, including in mod-log.
     now = time.monotonic()
     for key in list(_answered_mentions):
@@ -412,6 +545,17 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     if message.id in _answered_mentions:
         return True
     _answered_mentions[message.id] = now
+    code = None
+    if not clean:
+        clean = await _question_without_text(message)
+        if not clean:
+            await _ask_what_they_need(message)
+            return True
+        original = await chat.replied_to(message)
+        code = playstation_errors.find_code(getattr(original, "content", "") or "")
+    elif has_priority(message.author) and support.priority_question(clean):
+        await _ask_what_they_need(message)
+        return True
     is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
     if not is_modlog:
         now = time.time()
@@ -422,20 +566,21 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
         await reply_card(message, support.latest_release_card())
         return True
     if support.queue_question(clean):
-        result = await autoresponse.cached_status(autoresponse.load())
+        settings = autoresponse.load()
+        result = await autoresponse.cached_status(settings)
         live = queue_monitor.status_location(message.guild)
         # The live channel has the full picture, so the answer only points to it.
-        await reply_card(message, queue_monitor.pointer_card(live, result) if live
-                         else status_card(result, show_priority=not has_priority(message.author)))
+        view = (queue_monitor.pointer_card(live, result) if live
+                else status_card(result, show_priority=not has_priority(message.author)))
+        await autoresponse.send_once(message, view, "status", settings, time.monotonic())
         return True
     if support.priority_role_question(clean):
         await reply_card(message, support.priority_role_card(has_priority(message.author)))
         return True
     if support.priority_question(clean):
-        if not has_priority(message.author):
-            await reply_card(message, support.priority_card())
+        await reply_card(message, support.priority_card())
         return True
-    code = await _find_error_code(message, clean)
+    code = code or await _find_error_code(message, clean)
     if code:
         run_in_background(_reply_error_code(message, code))
         log.info("  error lookup for %s in #%s", code, message.channel.name)
@@ -538,13 +683,22 @@ async def on_message(message: discord.Message):
     if await _enforce_outfit_screenshot(message):
         return
     if not message.content:
+        # A screenshot sent as a reply to the bot, without any text.
+        if chat.has_images(message) and _addressed_to_bot(message, None):
+            await _answer_mention(message, "")
         return
     text = message.content
 
     if await tickets.close_from_message(message):
         return
+    if await spam.handle(message):
+        return
+    await outage.note_message(message, text)
+    await _set_who_it_is_for(message, text)
     if await handle_gt_mention(message, bot.user, gt_diagnostics):
         return
+    recipients = answer_for.get()
+    answer_for.set(((), False))  # ticket cards are always for the member who wrote
     if await tickets.follow_ticket(message):
         return
     if await tickets.open_ticket(message):
@@ -553,6 +707,7 @@ async def on_message(message: discord.Message):
     log.info("msg in #%s from %s: %s", message.channel.name, message.author.display_name, text[:80])
     if await _moderate_begging(message, text):
         return
+    answer_for.set(recipients)
     if await _canned_answer(message, text):
         return
     if await _answer_mention(message, text):

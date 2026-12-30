@@ -13,9 +13,10 @@ import discord
 from discord import app_commands
 
 from . import config
+from .config import log
 from .members import has_priority
 from .status import fetch_status, status_card
-from .ui import Colors, Link, card, reply_card
+from .ui import WIKI_LINK, Colors, Link, card, reply_card, with_alert_button
 
 FILE = Path(os.environ.get("GARLICBOT_AUTORESPONSE_FILE", "~/.garlicbot_autoresponse.json")).expanduser()
 DEFAULTS = {
@@ -26,7 +27,7 @@ DEFAULTS = {
                  "garlic isn't working", "garlicsaves isn't working", "free alternative",
                  "another way to decrypt saves"],
     "title": "GarlicSaves - Queue Notice",
-    "message": "Free access is suspended until further notice.",
+    "message": "The free save queue is paused. Check live stats for reopening. PPR has a separate allowance.",
     "color": "#E67E22",
     "button": "Get Priority",
     "url": config.PRIORITY_URL,
@@ -39,16 +40,16 @@ DEFAULTS = {
     "followup_seconds": 90,
     "context_matching": True,
     "variant2_title": "GarlicSaves - Queue Notice",
-    "variant2_message": "Free access is suspended until further notice.",
+    "variant2_message": "The free save queue is paused. Check live stats for reopening. PPR has a separate allowance.",
     "variant2_color": "#E67E22",
     "variant2_button": "Get Priority",
     "variant2_url": config.PRIORITY_URL,
     "variant2_enabled": False,
     "reopening_title": "GarlicSaves - Free Queue",
-    "reopening_message": "You can still process your saves with Priority.",
+    "reopening_message": "Check live stats for the free save queue. Priority has its own queue.",
     "reopening_eta": "No ETA yet",
     "payment_title": "GarlicSaves - Free Queue",
-    "payment_message": "There is currently no confirmed reopening date for the free queue.",
+    "payment_message": "Check live stats for the free save queue. For payment help, use Account on GarlicSaves.",
     "payment_color": "#5865F2",
     "payment_button": "Live stats",
     "payment_url": config.STATS_PAGE_URL,
@@ -62,15 +63,13 @@ DEFAULTS = {
     "priority_triggers": [],
     "priority_title": "👑 GarlicSaves Priority",
     "priority_message": "Get access to the Priority queue for faster save processing.",
-    "priority_details": ("🎟️ **$1 | Single use**\n"
-                         "✓ 20 successful API jobs, including PPR\n"
-                         "✓ Failed jobs don’t use up your allowance\n\n"
-                         "⭐ **$5 | 30 days (Recommended)**\n"
-                         "✓ Unlimited successful API jobs\n"
-                         "✓ Process 2 save jobs at once\n\n"
-                         "❤️ **Support GarlicSaves**\n"
-                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
-                         "Priority does not fix network, app or save errors."),
+    "priority_details": ("⭐ **$5 | Monthly Priority**\n"
+                         "✓ 25 GB of private backups. The $5 one-time pass can switch to monthly for $0 today in Account if eligible.\n\n"
+                         "👑 **$15 | Four-month Supporter**\n"
+                         "✓ 120 days, one payment and 25 GB of private backups\n\n"
+                         "👑 **$39.99 | Annual Supporter**\n"
+                         "✓ 365 days, one payment and 25 GB of private backups\n\n"
+                         "-# 2 active save jobs and 15 API jobs/min, including PPR. See plans for other passes."),
     "priority_color": "#D4AF37",
     "priority_button": "Get Priority",
     "priority_url": config.PRIORITY_URL,
@@ -92,6 +91,7 @@ _last: dict[tuple[int, int, str], float] = {}
 _next_variant = 1
 _channel_last = {}
 _card_last = {}
+_intent_last = {}  # (channel, question) -> last answer
 _context = {}
 _cached_status = None
 _status_lock = asyncio.Lock()
@@ -112,7 +112,7 @@ def load():
                             "Priority does not fix network or save errors."),
                 "color": ("#ED4245", "#D4AF37"),
                 "variant2_title": ("⚠️ Free Access Unavailable",),
-                "variant2_message": ("The free queue is suspended until further notice. "
+                "variant2_message": ("The free queue is paused until further notice. "
                                      "You can still process saves with Priority.",),
                 "variant2_color": ("#ED4245",),
                 "variant2_button": ("Continue with Priority",),
@@ -137,6 +137,15 @@ def load():
                                                   "You can still process your saves with Priority in the meantime."):
                 data["reopening_message"] = DEFAULTS["reopening_message"]
             if data.get("priority_details") in (
+                    ("🎟️ **$1 | Single use**\n"
+                         "✓ 20 successful API jobs, including PPR\n"
+                         "✓ Failed jobs don’t use up your allowance\n\n"
+                         "⭐ **$5 | 30 days (Recommended)**\n"
+                         "✓ Unlimited successful API jobs\n"
+                         "✓ Process 2 save jobs at once\n\n"
+                         "❤️ **Support GarlicSaves**\n"
+                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
+                         "Priority does not fix network, app or save errors."),
                     ("🎟️ **$1 | Single use**\n"
                          "✓ 20 successful API jobs, including PPR\n"
                          "✓ Failed jobs don’t use up your allowance\n\n"
@@ -202,6 +211,8 @@ def load():
                     "• Jobs are API operations, not individual saves\n"
                     "• Does not fix network, console or save errors",
             ):
+                data["priority_details"] = DEFAULTS["priority_details"]
+            if "$10 | 65 days" in data.get("priority_details", "") and "$3 | 24-hour pass" in data["priority_details"]:
                 data["priority_details"] = DEFAULTS["priority_details"]
             return {**DEFAULTS, **data}
     except (OSError, ValueError):
@@ -292,6 +303,8 @@ def free_help_requested(value, text):
 
 def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=(), payment_triggers=None):
     normalized = " " + normalize(text) + " "
+    if normalized.strip() == "free queue":
+        return None
     # Refund and billing discussions need staff assistance, not sales cards.
     if re.search(r"\b(?:refund\w*|chargeback\w*|pirate a paid service|paid cooldown|paid coldown)\b", normalized):
         return None
@@ -331,8 +344,10 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
                 or re.search(r"\bskip (?:the )?free queue\b", normalized)):
             return "priority"
         if (re.search(r"^\s*(?:(?:hey|bro|yo|please|guys)\s+)*(?:how|where|can i|link)\b", normalized)
-                and re.search(r"\b(?:priority|queue bypass)\b", normalized)
-                and re.search(r"\b(?:buy|get|pay|purchase|link|url)\b", normalized)
+                # The buying word must be about Priority itself, not just in the same sentence.
+                and re.search(r"\b(?:buy|get|pay for|purchase)\s+(?:(?!my\b)\w+\s+){0,3}(?:priority|queue bypass)\b"
+                              r"|\b(?:link|url)\s+(?:\w+\s+){0,3}(?:priority|queue bypass)\b"
+                              r"|\b(?:priority|queue bypass)\s+(?:queue\s+)?(?:link|url)\b", normalized)
                 and not re.search(r"\b(?:mail|shipping|delivery)\b", normalized)):
             return "priority"
         if "?" not in text and re.search(r"^\s*(?:it|that)\s+(?:won't|wont|will not|will never)\b", normalized):
@@ -353,8 +368,6 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
     if any(normalize(t) and (" " + normalize(t) + " ") in normalized for t in reopening_triggers):
         return "reopening"
     if context_matching:
-        if normalized.strip() == "free":
-            return "free"
         if re.fullmatch(r"(?:any )?eta (?:for |on )?(?:the )?free(?: queue)?|free(?: queue)? eta", normalized.strip()):
             return "reopening"
         if (re.search(r"\bfree\b", normalized)
@@ -410,22 +423,22 @@ def count_label(stats, key):
 def response_card(settings, variant=1, stats=None):
     prefix = "variant2_" if variant == 2 else ""
     stats = stats or {}
-    queue = f"🔴 **Free queue:** Suspended · ⭐ **Priority queue:** {count_label(stats, 'priority_queued')}"
+    queue = f"🔴 **Free queue:** Paused · ⭐ **Priority queue:** {count_label(stats, 'priority_queued')}"
     metrics = f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}"
     message = settings[prefix + "message"].replace("\n\n", "\n")
-    return card(linked_title(settings[prefix + "title"], settings[prefix + "url"]), queue + "\n" + metrics,
+    return with_alert_button(card(linked_title(settings[prefix + "title"], settings[prefix + "url"]), queue + "\n" + metrics,
                 message, color=int(settings[prefix + "color"][1:], 16),
                 links=[Link(settings["notice_stats_button"], settings["notice_stats_url"], "📊"),
-                       Link(settings[prefix + "button"], settings[prefix + "url"], "⚡")])
+                       Link(settings[prefix + "button"], settings[prefix + "url"], "⚡"), WIKI_LINK]))
 
 
 def reopening_card(settings):
-    summary = ("🔴 **Status:** Suspended\n"
+    summary = ("🔴 **Status:** Paused\n"
                f"🕒 **Reopening:** {settings['reopening_eta']}\n"
                "⭐ **Priority:** Available")
-    return card(linked_title(settings["reopening_title"], settings["reopening_url"]), summary,
+    return with_alert_button(card(linked_title(settings["reopening_title"], settings["reopening_url"]), summary,
                 settings["reopening_message"], color=int(settings["reopening_color"][1:], 16),
-                links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡")])
+                links=[Link(settings["reopening_button"], settings["reopening_url"], "⚡"), WIKI_LINK]))
 
 
 def priority_availability_card(result):
@@ -443,10 +456,10 @@ def priority_availability_card(result):
         color = 0x57F287
     else:
         priority = "🟡 **Priority queue:** Unconfirmed"
-        message = ("The free queue is suspended separately from Priority. Check live stats for updates."
+        message = ("The free queue is paused separately from Priority. Check live stats for updates."
                    if result.ok else "Unable to reach live stats. Try again shortly.")
         color = Colors.WARN
-    free_label = ("🔴 **Free queue:** Suspended" if free is True else
+    free_label = ("🔴 **Free queue:** Paused" if free is True else
                   "🟢 **Free queue:** Open" if free is False else "⚪ **Free queue:** Unconfirmed")
     metrics = (f"⭐ **Priority jobs queued:** {count_label(stats, 'priority_queued')}\n"
                f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}")
@@ -456,7 +469,7 @@ def priority_availability_card(result):
 
 def payment_card(settings, result=None):
     if result is None or (result.ok and result.stats.get("free_queue_closed") is True):
-        summary = "🔴 **Status:** Suspended\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
+        summary = "🔴 **Status:** Paused\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
         message = settings["payment_message"]
     elif result.ok and result.stats.get("free_queue_closed") is False:
         summary = "🟢 **Status:** Open"
@@ -485,6 +498,14 @@ async def cached_status(settings):
         result = await fetch_status()
         _cached_status = (time.monotonic(), result)
         return result
+
+
+def about_queue(text) -> bool:
+    """Is this a question the live queue numbers answer?"""
+    settings = load()
+    intent = match_key(text, settings["triggers"], settings["context_matching"], settings["reopening_triggers"],
+                       settings["service_triggers"], settings["priority_triggers"], settings["payment_triggers"])
+    return bool(settings["enabled"] and intent and intent not in ("priority", "payment", "alternative"))
 
 
 def channel_allowed(message, settings):
@@ -520,10 +541,10 @@ async def respond(message, text):
     if intent is None:
         return False
     if has_priority(message.author) and intent == "priority":
-        return True
+        return False  # no sales card for them; if they mentioned the bot, it helps instead
     _context[actor] = (now, intent)
     key = (*actor, intent)
-    for cache in (_last, _channel_last, _card_last):
+    for cache in (_last, _channel_last, _card_last, _intent_last):
         for old in list(cache):
             if now - cache[old] > 3600:
                 del cache[old]
@@ -532,8 +553,13 @@ async def respond(message, text):
             del _context[old]
     if (now - _last.get(key, float("-inf")) < settings["cooldown"]
             or now - _channel_last.get(channel, float("-inf")) < settings["channel_cooldown"]):
-        return True
+        recent = max(settings["cooldown"], settings["duplicate_cooldown"])
+        if now - _intent_last.get((channel, intent), float("-inf")) < recent:
+            await point_up(message)
+            return True
+        return False  # another card was just sent here: a mention still gets its own answer
     _last[key] = now
+    _intent_last[(channel, intent)] = now
     _channel_last[channel] = now
     if intent == "priority":
         from .support import priority_card
@@ -561,14 +587,22 @@ async def respond(message, text):
     return True
 
 
+async def point_up(message):
+    """The answer is just above: a 👆 instead of the same card again."""
+    try:
+        await message.add_reaction("👆")
+    except discord.HTTPException as exc:
+        log.warning("could not react with 👆: %s", exc)
+
+
 async def send_once(message, view, kind, settings, now):
+    """One card of a kind per channel in a while, whoever asks. Later questions get a 👆 to the card above."""
     key = (message.channel.id, "free_availability" if kind in ("free", "reopening") else kind)
     if now - _card_last.get(key, float("-inf")) < settings["duplicate_cooldown"]:
+        await point_up(message)
         return
     _card_last[key] = now
-    await reply_card(message, view, mention_author=True,
-                     allowed_mentions=discord.AllowedMentions(everyone=False, roles=False,
-                                                              users=[message.author], replied_user=True))
+    await reply_card(message, view)
 
 
 def edit_setting(field, value):

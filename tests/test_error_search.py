@@ -76,6 +76,12 @@ class ErrorSearchTests(unittest.IsolatedAsyncioTestCase):
         self.status = 200
         self.assertTrue(await playstation_errors.remote_search("CE-112025-1"))
 
+    async def test_known_fix_is_used_when_the_site_has_no_entry(self):
+        self.reply = {"results": []}
+        text = view_text(await playstation_errors.error_reply("ce-120064-3"))
+        self.assertIn("already exists on the console", text)
+        self.assertNotIn("No match", text)
+
     async def test_queue_code_needs_no_lookup(self):
         search = AsyncMock()
         with patch.object(playstation_errors, "search", search):

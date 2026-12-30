@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import time
 import unittest
@@ -125,6 +126,17 @@ class FreeSaveTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(free_save, "MAX_RESULT", 10):
             message, _ = await self.run_job("decrypt", result=b"x" * 100, account=None)
         self.assertIn("website", view_text(message.edit.await_args.kwargs["view"]))
+
+    async def test_lost_connection_after_submitting_counts(self):
+        message = SimpleNamespace(edit=AsyncMock(), channel=SimpleNamespace(send=AsyncMock()))
+        for step, note in (("submit", "didn't use one"), ("fetch_result", "counted in your daily limit")):
+            with patch.object(free_save, "submit", AsyncMock(return_value="abc")), \
+                    patch.object(free_save, "wait_for", AsyncMock()), \
+                    patch.object(free_save, "fetch_result", AsyncMock()), \
+                    patch.object(free_save, step, AsyncMock(side_effect=asyncio.TimeoutError)):
+                await free_save.run(SimpleNamespace(id=9), message, OPERATIONS["decrypt"],
+                                    [attachment("SAVE"), attachment("SAVE.bin")], [], None)
+            self.assertIn(note, view_text(message.edit.await_args.kwargs["view"]))
 
     async def test_missing_key(self):
         free_save.KEY_FILE.unlink()

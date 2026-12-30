@@ -10,17 +10,6 @@ import re
 from . import config
 from .ui import SEP, Colors, Link, card, numbered
 
-STATUS_QUESTION_RE = re.compile(
-    r"\b(?:is\s+)?(?:the\s+)?(?:garlicsaves|garlic saves|site|website|server)(?:\s+\w+){0,3}\s+(?:down|offline|not working|broken)\b",
-    re.I,
-)
-PRIORITY_QUESTION_RE = re.compile(
-    r"\b(?:how\s+(?:do|can)\s+i\s+(?:get|buy)\s+prior(?:ity)?\b|"
-    r"where\s+(?:can\s+i\s+(?:get|buy)\s+prior(?:ity)?|is\s+(?:the\s+)?(?:url|link)\s+(?:for|to)\s+prior(?:ity)?)\b|"
-    r"\bprior(?:ity)?\s+(?:url|link)\b|"
-    r"where\s+(?:is\s+)?(?:the\s+)?(?:url|link)\b.*\bprior(?:ity)?\b)",
-    re.I,
-)
 PPR_DELAY_RE = re.compile(
     r"(?=.*\b(?:ppr(?:_derive)?)\b)"
     r"(?=.*\b(?:delay(?:ed|s)?|stuck|slow|queue(?:d)?|wait(?:ing)?|taking forever|takes forever|not progressing)\b).*",
@@ -111,6 +100,13 @@ def queue_question(text: str) -> bool:
     return bool(QUEUE_QUESTION_RE.fullmatch(without_mentions(text)))
 
 
+def what_do_you_need(has_priority: bool) -> str:
+    """For a mention that does not say what the member wants."""
+    hello = "Hey, you've got Priority 👑" if has_priority else "Hey!"
+    return (f"{hello} What do you need help with? Tell me what you're trying to do, and add the error code "
+            "or a screenshot if you have one.")
+
+
 def priority_role_question(text: str) -> bool:
     value = without_mentions(text).strip()
     return bool(re.fullmatch(
@@ -155,8 +151,9 @@ def priority_card():
 
 def invalid_api_card():
     return card(
-        "Outdated GarlicTransfer",
-        "The global API key has been revoked. Update GarlicTransfer to the latest version.",
+        "GarlicTransfer authorization",
+        "Update GarlicTransfer, then open **Settings** and authorize this installation with your GarlicSaves account. "
+        "If all 10 personal slots are in use, choose one to replace. Never post your API key in chat.",
         color=Colors.ERROR,
         links=[Link("Latest release", config.RELEASES_URL, "⬇️")],
     )
@@ -175,7 +172,7 @@ def network_setup_card():
 def latest_release_card():
     return card(
         "Download GarlicTransfer",
-        "Get the latest release for Windows, macOS or Linux from GitHub.",
+        "Get the latest release for Windows, macOS, Linux, Android or iOS/iPadOS from GitHub.",
         color=Colors.BRAND,
         links=[Link("Latest release", config.RELEASES_URL, "⬇️")],
     )

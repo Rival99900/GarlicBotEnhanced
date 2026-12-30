@@ -15,7 +15,7 @@ import discord
 from . import ai, config
 from .config import MUTE_DURATIONS, MUTE_LABELS, log
 from .prompts import MODERATION_PROMPT
-from .ui import SEP, Colors, card, escape, fields, send_card
+from .ui import LOG_FOOTER, SEP, Colors, card, escape, fields, send_card, with_footer
 
 ACTION_STYLE = {
     "delete": ("🗑️ Deleted", Colors.INFO),
@@ -91,7 +91,7 @@ def parse_verdict(raw: str | None) -> dict:
 
 
 async def check(text: str) -> dict:
-    return parse_verdict(await ai.claude_call(MODERATION_PROMPT + text, allow_ollama=False, lane="background"))
+    return parse_verdict(await ai.ask(MODERATION_PROMPT + text, allow_ollama=False, lane="background"))
 
 
 def is_near_miss(thinking: str) -> bool:
@@ -114,7 +114,7 @@ def mod_log_card(action: str, member, channel: str, reason: str, text: str,
         blocks += [SEP, f"**Thinking**\n{escape(thinking[:1000])}"]
     if problems:
         blocks += [SEP, "⚠️ " + "\n⚠️ ".join(problems)]
-    return card(title, *blocks, color=color, footer=f"User ID {member.id}")
+    return card(title, *blocks, color=color)
 
 
 def near_miss_card(member, channel: str, text: str, thinking: str):
@@ -165,7 +165,7 @@ async def _try(problems: list[str], what: str, operation) -> bool:
 
 async def _dm(member, view) -> None:
     try:
-        await member.send(view=view)
+        await member.send(view=with_footer(view, LOG_FOOTER))
     except discord.HTTPException:
         pass  # DMs closed: nothing else to do
 
@@ -235,7 +235,7 @@ async def post_mod_log(log_channel, view) -> None:
     if log_channel is None:
         return
     try:
-        await send_card(log_channel, view)
+        await send_card(log_channel, with_footer(view, LOG_FOOTER))
     except discord.HTTPException as exc:
         log.warning("  mod-log post failed: %s", exc)
 
@@ -246,5 +246,23 @@ def channel_label(channel) -> str:
     return mention if isinstance(mention, str) else f"#{getattr(channel, 'name', '?')}"
 
 
+def staff_channel(guild, name):
+    """Fail closed on ambiguous names, public access and non-staff grants."""
+    matches = [c for c in getattr(guild, "text_channels", ()) if c.name == name]
+    if len(matches) != 1:
+        return None
+    channel = matches[0]
+    default = channel.guild.default_role
+    if channel.overwrites_for(default).view_channel is not False:
+        return None
+    for target, overwrite in channel.overwrites.items():
+        if overwrite.view_channel is not True or target == channel.guild.me:
+            continue
+        role = channel.guild.get_role(target.id)
+        if role is None or not (role.permissions.administrator or role.permissions.manage_messages):
+            return None
+    return channel
+
+
 def find_log_channel(guild):
-    return discord.utils.get(guild.text_channels, name=config.LOG_CHANNEL_NAME)
+    return staff_channel(guild, config.LOG_CHANNEL_NAME)

@@ -41,6 +41,16 @@ HINTS = {
         "GarlicTransfer and never reached it."
     ),
 }
+# Codes with a known fix that the GarlicSaves lookup may not list: (title, explanation, steps).
+FIXES = {
+    "CE-120064-3": (
+        "There is nothing to transfer",
+        "This save already exists on the console.",
+        ["On the PS5, open **Settings > Storage > Saved Data**.",
+         "Back up the existing save if you want to keep it, then delete it.",
+         "Upload again with GarlicTransfer."],
+    ),
+}
 DATA_TRANSFER_HINT = "This is a Data Transfer error: the PS5 and the device running GarlicTransfer lost each other."
 NETWORK_STEPS = [
     "On Windows, set your network to **Private**.",
@@ -190,11 +200,16 @@ def error_card(code: str, results: list[dict] | None = None, source: str = "garl
     if normalized == QUEUE_BACKED_UP:
         return card(
             f"{normalized} · GarlicSaves is backed up",
-            "Free PPR jobs wait when the workers cannot keep up. This is not a problem with your save or your network.",
-            "**Priority Queue** usually avoids this delay. Resubmitting does not move you ahead.",
+            "Check the live service status and your [Account](https://garlicsaves.com/account) for PPR availability.",
+            "Free PPR has a separate allowance from the free save queue. If you reached your limit, wait for the time shown in Account.",
             color=Colors.WARN,
             links=[Link("Get Priority", config.PRIORITY_URL, "⚡"), Link("Live queue", config.STATS_PAGE_URL, "📊")],
         )
+
+    if fix := FIXES.get(normalized):
+        title, explanation, steps = fix
+        return card(f"{normalized} · {title}", explanation, "**What to do**\n" + numbered(steps),
+                    color=Colors.INFO, links=[lookup_link])
 
     data_transfer = any(item["sce"].startswith("SCE_DATA_TRANSFER_") for item in results)
     network = normalized.startswith("NW-") or data_transfer
@@ -206,20 +221,20 @@ def error_card(code: str, results: list[dict] | None = None, source: str = "garl
                 "This code usually means the PC and the PS5 could not reach each other.",
                 SEP,
                 _network_steps(),
-                color=Colors.ORANGE,
+                color=Colors.INFO,
                 links=[lookup_link],
             )
         if source == "offline":
             return card(
                 f"{escape(normalized)} · Lookup unavailable",
                 "I couldn't reach the GarlicSaves error lookup right now. Try the button, or ask again in a minute.",
-                color=Colors.MUTED,
+                color=Colors.INFO,
                 links=[lookup_link],
             )
         return card(
             f"{escape(normalized)} · No match",
             "GarlicSaves has no entry for this code. Check that it is typed exactly as the PS5 shows it.",
-            color=Colors.MUTED,
+            color=Colors.INFO,
             links=[lookup_link],
         )
 
@@ -244,13 +259,13 @@ def error_card(code: str, results: list[dict] | None = None, source: str = "garl
     return card(
         f"{escape(normalized)} · {escape(title)}" if title else escape(normalized),
         *spaced,
-        color=Colors.ORANGE if network else Colors.INFO,
+        color=Colors.INFO,
         links=[lookup_link],
     )
 
 
 async def error_reply(code: str):
     """Look the code up, then build its card."""
-    if normalize_code(code) == QUEUE_BACKED_UP:
+    if normalize_code(code) == QUEUE_BACKED_UP or normalize_code(code) in FIXES:
         return error_card(code)
     return error_card(code, *await search(code))

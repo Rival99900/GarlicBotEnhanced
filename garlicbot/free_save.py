@@ -23,7 +23,8 @@ from discord import app_commands, ui
 
 from . import config
 from .config import log
-from .ui import NO_PINGS, SEP, Colors, Link, card, escape, numbered, subtext
+from .ui import NO_PINGS, SEP, Colors, Link, escape, numbered, subtext
+from .ui import signed_card as card
 
 ENABLED = os.environ.get("GARLICBOT_FREE_SAVE", "0") == "1"
 KEY_FILE = Path(os.environ.get("GARLICBOT_FREE_SAVE_KEY_FILE", "~/.garlicbot_free_save.key")).expanduser()
@@ -96,6 +97,8 @@ def limit_card(user_id: int):
     if user_id in _active:
         return card("One job at a time", "Your current job is still running. Its result will arrive here.",
                     color=Colors.WARN)
+    if len(_active) >= 4:
+        return card("Free saves are busy", "Please try again when a job finishes.", color=Colors.WARN)
     used = submissions(user_id)
     if len(used) >= DAILY_LIMIT:
         return card("Daily limit reached", f"You used your **{DAILY_LIMIT}** jobs. "
@@ -143,6 +146,8 @@ def _headers() -> dict[str, str]:
         key = KEY_FILE.read_text(encoding="utf-8").strip()
     except OSError:
         key = ""
+    if not key:
+        key = os.environ.get("GARLICBOT_SAVE_WORKER_KEY", "").strip()
     if not key:
         log.error("free-save: no key in %s", KEY_FILE)
         raise JobError("Free saves are not set up on this bot yet.")
@@ -312,6 +317,8 @@ class JobForm(ui.Modal):
             account = account_id(self.account.value) if self.account else None
             files = list(self.files.values)
             sample = list(self.sample.values) if self.sample else []
+            if sum(item.size for item in files + sample) > MAX_UPLOAD:
+                raise JobError("The save and sample together exceed 100 MB. Use the website for large saves.")
             check_files(self.operation, [item.filename for item in files])
             if sample:
                 check_files(self.operation, [item.filename for item in sample])
@@ -344,6 +351,7 @@ async def run(user, message, operation: Operation, attachments, sample_attachmen
     async def changed(status, position):
         await show(progress_card(operation, 2 if status == "running" else 1, position))
 
+    submitted = False
     try:
         try:
             files = await read_files(attachments)
@@ -351,13 +359,14 @@ async def run(user, message, operation: Operation, attachments, sample_attachmen
             timeout = aiohttp.ClientTimeout(total=600, sock_connect=20)
             async with aiohttp.ClientSession(headers=_headers(), timeout=timeout) as session:
                 job_id = await submit(session, operation, files, sample, account)
+                submitted = True
                 record_submission(user.id)
                 files = sample = None  # the save does not need to stay in memory
                 await wait_for(session, job_id, changed)
                 await show(progress_card(operation, 3))
                 data = await fetch_result(session, job_id)
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            raise JobError("GarlicSaves can't be reached right now. Try again later.") from exc
+            raise JobError("GarlicSaves can't be reached right now. Try again later.", charged=submitted) from exc
         filename = f"{operation.key}_result.zip"
         await message.channel.send(view=result_view(operation, filename),
                                    file=discord.File(BytesIO(data), filename), allowed_mentions=NO_PINGS)
@@ -368,7 +377,7 @@ async def run(user, message, operation: Operation, attachments, sample_attachmen
         await show(failure_card(operation, error))
     except Exception:  # noqa: BLE001 - the member must get an answer whatever happens
         log.exception("free-save: %s crashed", operation.key)
-        await show(failure_card(operation, JobError("Something went wrong on my side. The error was logged.")))
+        await show(failure_card(operation, JobError("Something went wrong on my side. The error was logged.", charged=submitted)))
     finally:
         _active.discard(user.id)
 

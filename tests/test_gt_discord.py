@@ -75,7 +75,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(container.children[0].content, f"**{code} - {discord.utils.escape_markdown(entry['title'])}**")
                 self.assertEqual(view_color(view), 0xED4245 if entry["severity"] == "ERROR" else 0xFEE75C)
                 self.assertEqual(container.children[1].content, discord.utils.escape_markdown(response_text(entry)))
-                self.assertEqual(len(container.children), 2)
+                self.assertEqual(len(container.children), 3)  # and the footer
         chat.reply.assert_not_awaited()
 
     async def test_mention_only_reply_resolves_error(self):
@@ -84,6 +84,14 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         await garlicbot.on_message(message)
         self.assertIn("GT-JB-003", message.reply.await_args.kwargs["view"].children[0].children[0].content)
         tickets.follow_ticket.assert_not_awaited()
+
+    async def test_code_for_somebody_else_mentions_them(self):
+        other = SimpleNamespace(id=333, bot=False, display_name="tyson", mention="<@333>")
+        message = fake_message("<@222> help <@333> with GT-AUTH-001", user=bot_user())
+        message.mentions.append(other)
+        await garlicbot.on_message(message)
+        message.reply.assert_not_awaited()
+        self.assertIn("<@333>", view_text(sent_view(message.channel.send)))
 
     async def test_unresolved_reply_fetches_original(self):
         reference = SimpleNamespace(resolved=None, message_id=11, channel_id=10)
@@ -192,8 +200,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         message = self.message("<@222> GT-AUTH-001")
         await garlicbot.on_message(message)
         options = message.reply.await_args.kwargs
-        self.assertFalse(options["mention_author"])
-        self.assertEqual(options["allowed_mentions"].to_dict(), {"parse": []})
+        self.assertTrue(options["mention_author"])
+        self.assertEqual(options["allowed_mentions"].to_dict(), {"parse": [], "replied_user": True})
         self.assertNotIn("@everyone", options["view"].children[0].children[1].content)
         self.assertNotIn("<@123456789012345678>", options["view"].children[0].children[1].content)
         self.assertNotIn("<@&321098765432109876>", options["view"].children[0].children[1].content)

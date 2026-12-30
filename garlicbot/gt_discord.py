@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 
 from .gt_diagnostics import CatalogueError, DiagnosticStore, normalize_code
-from .ui import NO_PINGS, Colors, card, escape
+from .ui import NO_PINGS, Colors, card, escape, reply_card
 
 GT_ERROR_RE = re.compile(r"\bGT-[A-Z]{2,10}-[0-9]{3}\b", re.IGNORECASE | re.ASCII)
 audit = logging.getLogger("garlicbot.gt_diagnostics")
@@ -326,13 +326,10 @@ async def handle_gt_mention(message: discord.Message, bot_user: discord.ClientUs
 
     code = match.group().upper()
     entry = store.get(code)
-    options = {"mention_author": False, "allowed_mentions": NO_PINGS}
     if entry is None:
-        await message.reply(
-            view=card(f"{code} - Unknown code", "Double-check the code in the app’s diagnostic report.",
-                      color=Colors.MUTED), **options
-        )
+        await reply_card(message, card(f"{code} - Unknown code", "Double-check the code in the app’s diagnostic report.",
+                                       color=Colors.MUTED))
         return True
 
-    await message.reply(view=response_view(entry), **options)
+    await reply_card(message, response_view(entry))
     return True
