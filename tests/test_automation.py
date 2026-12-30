@@ -35,7 +35,8 @@ class AutoResponseTests(unittest.TestCase):
                      "can i decrypt without paying", "save garage is down"):
             with self.subTest(text=text):
                 self.assertTrue(autoresponse.matches(text, []))
-        for text in ("if any one can sign here", "man its down",
+        for text in ("did you revoke the non prio access of save garage", "how often can i use save garage and garlic save",
+                     "if any one can sign here", "man its down",
                      "my internet is down", "priority mail without paying"):
             with self.subTest(text=text):
                 self.assertFalse(autoresponse.matches(text, []))

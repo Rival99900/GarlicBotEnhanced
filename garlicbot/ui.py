@@ -52,7 +52,7 @@ class Link:
     emoji: str | None = None
 
 
-WIKI_LINK = Link("Check out the wiki", config.WIKI_URL, "📖")
+WIKI_LINK = Link("Wiki", config.WIKI_URL, "📖")
 
 
 class _Separator:
@@ -85,6 +85,10 @@ def fields(pairs: Sequence[tuple[str, object]], per_line: int = 1) -> str:
     parts = [f"**{label}:** {value}" for label, value in pairs if value not in (None, "")]
     lines = [" · ".join(parts[i:i + per_line]) for i in range(0, len(parts), per_line)]
     return "\n".join(lines)
+
+
+def link_button(link: Link) -> ui.Button:
+    return ui.Button(label=_clip(link.label, 80), url=link.url, emoji=link.emoji)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -164,7 +168,7 @@ def card(
     if links:
         row = ui.ActionRow()
         for link in links[:5]:
-            row.add_item(ui.Button(label=_clip(link.label, 80), url=link.url, emoji=link.emoji))
+            row.add_item(link_button(link))
         container.add_item(row)
     if actions:
         container.add_item(ui.ActionRow(*actions))
@@ -174,14 +178,15 @@ def card(
     return layout
 
 
-def with_alert_button(view: ui.LayoutView) -> ui.LayoutView:
-    """"Notify me" under the card, not in it.
+def alert_section(text: str) -> ui.Section:
+    """A short text about the queue with "Notify me" on its right, inside the card.
+
+    The button takes a third of a phone screen, so long lines belong in the next block.
 
     Handled by queue_alerts through on_interaction, so it works on every old card and after a restart.
     """
-    view.add_item(ui.ActionRow(
-        ui.Button(label="Notify me", emoji="🔔", style=discord.ButtonStyle.secondary, custom_id=ALERT_ID)))
-    return view
+    return ui.Section(text, accessory=ui.Button(
+        label="Notify me", emoji="🔔", style=discord.ButtonStyle.secondary, custom_id=ALERT_ID))
 
 
 def with_footer(view: ui.LayoutView, footer: str = FOOTER) -> ui.LayoutView:

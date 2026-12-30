@@ -11,7 +11,7 @@ from pathlib import Path
 import aiohttp
 
 from . import config
-from .ui import WIKI_LINK, Colors, Link, card, escape, fields, with_alert_button
+from .ui import SEP, WIKI_LINK, Colors, Link, alert_section, card, escape
 
 FETCH_TIMEOUT = 15
 BUSY_QUEUE = 100
@@ -99,7 +99,7 @@ def queue_state(stats: dict) -> QueueState:
     if stats.get("free_queue_closed") is True:
         seconds = stats.get("free_queue_reopen_in")
         reopens = int(time.time()) + seconds if type(seconds) is int and seconds > 0 else None
-        return QueueState("🔴", "Closed", Colors.ERROR, reopens)
+        return QueueState("🔴", "Paused", Colors.ERROR, reopens)
     if stats.get("free_queue_closed") is not False and type(stats.get("free_queued")) is not int:
         return QueueState("⚪", "Unknown", Colors.MUTED)
     if stats.get("workers_online") == 0:
@@ -109,9 +109,54 @@ def queue_state(stats: dict) -> QueueState:
     return QueueState("🟢", "Open", Colors.OK)
 
 
+# The same three blocks are on every queue card, so they all read the same way.
+
+def _waiting(stats: dict, kind: str) -> str:
+    line = f"**{count(stats, f'{kind}_queued')}** waiting"
+    running = stats.get(f"{kind}_running")
+    return line + (f" · **{running:,}** running" if type(running) is int and running >= 0 else "")
+
+
+def capacity_bar(stats: dict) -> str:
+    """How full the free queue is. The limit counts waiting and running jobs together."""
+    queued = stats.get("free_queued")
+    if type(queued) is not int or config.FREE_QUEUE_LIMIT < 1:
+        return ""
+    used, limit = _count(queued) + _count(stats.get("free_running")), config.FREE_QUEUE_LIMIT
+    filled = min(10, -(-10 * used // limit))  # one job already shows something
+    return f"{'▰' * filled}{'▱' * (10 - filled)} {used:,} / {limit:,} jobs"
+
+
+def free_blocks(stats: dict) -> list:
+    """The state beside "Notify me", then the numbers on the full width."""
+    state = queue_state(stats)
+    lines = [_waiting(stats, "free")]
+    if bar := capacity_bar(stats):
+        lines.append(bar)
+    if state.reopens_at:
+        lines.append(f"Reopens <t:{state.reopens_at}:R>")
+    return [alert_section(f"### {state.icon} Free queue\n**{state.label}**"), "\n".join(lines)]
+
+
+def priority_block(stats: dict) -> str:
+    closed = stats.get("priority_queue_closed") is True
+    return f"### {'🔴' if closed else '⭐'} Priority queue\n**{'Paused' if closed else 'Open'}** · {_waiting(stats, 'priority')}"
+
+
+def activity_block(stats: dict) -> str:
+    """Short pairs, so nothing wraps in the middle of a number on a phone."""
+    rates = stats.get("stats") if isinstance(stats.get("stats"), dict) else {}
+
+    def rate(key: str) -> str:
+        value = rates.get(key)
+        return f"{value:,.0f}" if isinstance(value, (int, float)) else "—"
+
+    return (f"👷 **{count(stats, 'workers_online')}** workers · 👥 **{count(stats, 'online_now')}** online\n"
+            f"💾 **{rate('save_submissions_per_min')}** saves/min · 🔑 **{rate('ppr_submissions_per_min')}** PPR/min")
+
+
 def assessment(stats: dict, ppr_delay: bool = False) -> str:
     free_queue = _count(stats.get("free_queued", stats.get("queued", 0)))
-    workers = _count(stats.get("workers_online"))
     if ppr_delay:
         return (
             "PPR runs separately from the free save queue. Free accounts currently get "
@@ -123,13 +168,13 @@ def assessment(stats: dict, ppr_delay: bool = False) -> str:
         return escape(closed_message())
     if free_queue >= 100:
         return "The free queue is very high, so free jobs may be delayed. Priority is typically faster."
-    if workers == 0:
+    if stats.get("workers_online") == 0:
         return "No volunteer workers are online right now. Priority is typically faster."
-    return "Free jobs are processing. Priority is typically faster."
+    return ""  # open and calm: the numbers say it all
 
 
 def status_card(result: StatusResult, ppr_delay: bool = False, show_priority: bool = True):
-    from .autoresponse import load
+    from .autoresponse import DEFAULTS, load
 
     settings = load()
     links = [Link(settings["queue_button"], settings["queue_url"], "📊"),
@@ -152,31 +197,18 @@ def status_card(result: StatusResult, ppr_delay: bool = False, show_priority: bo
         )
 
     stats = result.stats
-    rates = stats.get("stats") if isinstance(stats.get("stats"), dict) else {}
-    free_queue = _count(stats.get("free_queued", stats.get("queued", 0)))
-    workers = _count(stats.get("workers_online"))
-    closed = stats.get("free_queue_closed") is True
-    busy = free_queue >= 100 or workers == 0
-    free_indicator = "🔴" if closed else "🟡" if busy else "🟢"
-    free_state = "paused" if closed else "high demand" if busy else "open"
-    free_label = f"{free_queue} ({free_state})"
-
-    # Keep the three rate metrics on the same line when space allows.
-    summary = fields([
-        ("Workers", workers),
-        ("Users", _count(stats.get("online_now"))),
-    ], per_line=2) + "\n" + fields([
-        ("Saves/min", rates.get("save_submissions_per_min", 0)),
-        ("PPR/min", rates.get("ppr_submissions_per_min", 0)),
-        ("Completed/min", rates.get("spm", 0)),
-    ], per_line=3)
-
-    return with_alert_button(card(
+    message = assessment(stats, ppr_delay)
+    if not show_priority:
+        message = message.replace(" Priority is typically faster.", "")
+    # The colour follows the queue, unless the owner chose one.
+    color = (queue_state(stats).color if settings["queue_color"] == DEFAULTS["queue_color"]
+             else int(settings["queue_color"][1:], 16))
+    return card(
         settings["queue_title"],
-        f"{free_indicator} **Free queue:** {free_label} · ⭐ **Priority queue:** {_count(stats.get('priority_queued'))}\n"
-        + summary,
-        assessment(stats, ppr_delay).replace(" Priority is typically faster.", "") if not show_priority else assessment(stats, ppr_delay),
+        *free_blocks(stats), priority_block(stats),
+        SEP, activity_block(stats),
+        *([SEP, message] if message else []),
         settings["queue_message"],
-        color=int(settings["queue_color"][1:], 16),
+        color=color,
         links=[*(links if show_priority and not ppr_delay else links[:1]), WIKI_LINK],
-    ))
+    )

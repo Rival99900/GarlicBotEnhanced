@@ -14,7 +14,7 @@ from fakes import bot_user, sent_message, sent_view
 from fakes import channel as fake_channel
 from fakes import message as fake_message
 from garlicbot import ai, chat, feedback, wiki
-from garlicbot.ui import view_text
+from garlicbot.ui import view_links, view_text
 
 PAGE = """<html><body><main><nav><h2>Contents</h2><a href="#goal-a">Set up</a><a href="#goal-b">Set up</a>
 <a href="#error-codes">Error codes</a><a href="#resign">Re-sign a save</a></nav>
@@ -40,15 +40,23 @@ class WikiTests(unittest.IsolatedAsyncioTestCase):
         topic = wiki.Topic("error-codes", "Errors", "cloud backups")
         with patch.object(wiki, "_topics", (topic,)):
             for question in ("Cloud backups GarlicTransfer", "cloud storage", "upload to cloud"):
-                text = chat.no_answer_text(None, question)
-                self.assertIn("https://garlicsaves.com/cloud", text)
-                self.assertNotIn("error-codes", text)
+                links = view_links(chat.no_answer_card(question))
+                self.assertIn("https://garlicsaves.com/cloud", links)
+                self.assertFalse(any("error-codes" in link for link in links))
 
     def test_offline_links_stay_on_the_wiki(self):
         with patch.object(wiki, "_topics", wiki.parse(PAGE)):
-            self.assertIn("https://wiki.garlicsaves.com/resign/", chat.no_answer_text(None, "target profile"))
-            self.assertNotIn("/resign/", chat.no_answer_text(None, "unrelated"))
+            for question in ("target profile", "how do i resign", "re-sign"):
+                self.assertIn("https://wiki.garlicsaves.com/resign/", view_text(chat.no_answer_card(question)), question)
+            self.assertNotIn("/resign/", view_text(chat.no_answer_card("unrelated")))
         self.assertFalse(any(".." in t.anchor for t in wiki.parse(PAGE.replace("resign", "../other"))))
+
+    def test_how_often_is_about_the_limits(self):
+        pages = (wiki.Topic("queue", "Free queue and priority", "Limits of the free queue."),
+                 wiki.Topic("programs", "Related programs", "Save Garage edits saves."))
+        with patch.object(wiki, "_topics", pages):
+            self.assertEqual(wiki.pick("how often can i use save garage")[0].anchor, "queue")
+            self.assertEqual(wiki.pick("what is save garage")[0].anchor, "programs")
 
     def test_ids_can_be_missing(self):
         topics = wiki.parse(PAGE.replace('<article id="resign">', "<article>"))

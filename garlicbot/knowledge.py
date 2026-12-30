@@ -44,7 +44,7 @@ work works working fix issue problem question garlic garlicsaves garlicbot garli
 
 
 def word_set(text: str) -> set[str]:
-    words = {word.strip("._-") for word in WORD_RE.findall(text.lower())}
+    words = {word.strip("._-") for word in WORD_RE.findall(text.lower().replace("re-", "re"))}  # "re-sign" is "resign"
     # "transfers" finds "transfer", "decrypting" finds "decrypt".
     return {re.sub(r"(?:ing|ed|s)$", "", word) if len(word) > 5 else word
             for word in words if len(word) > 2 and word not in COMMON_WORDS}

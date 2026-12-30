@@ -129,8 +129,10 @@ class QueueAlertTests(unittest.IsolatedAsyncioTestCase):
         for view in (status_card(result()), queue_monitor.pointer_card(("<#1>", "https://discord.com/x"), result()),
                      queue_monitor.monitor_card(result(), {})):
             self.assertEqual(custom_ids(view).count(ui.ALERT_ID), 1, view_text(view))
-            in_card, below = with_footer(view).children
-            self.assertEqual([button.custom_id for button in below.children], [ui.ALERT_ID])
+            in_card, = with_footer(view).children  # inside the card, nothing below it
+            beside_queue = [item.accessory.custom_id for item in in_card.children
+                            if isinstance(item, ui.ui.Section) and "Free queue" in item.children[0].content]
+            self.assertEqual(beside_queue, [ui.ALERT_ID])
             self.assertEqual(in_card.children[-1].content, "-# 🧄 GarlicBot")
             self.assertIn("https://wiki.garlicsaves.com", ui.view_links(view))
 

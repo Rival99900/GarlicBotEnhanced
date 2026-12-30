@@ -131,7 +131,7 @@ class PrivateAnswerTests(unittest.IsolatedAsyncioTestCase):
         interaction, _ = await self.ask(fake_message(""))
         self.assertIn("no text or screenshot", view_text(sent_view(interaction.response.send_message)))
         interaction, _ = await self.ask(fake_message("help"), answer=None)
-        self.assertIn("I don't have an answer", view_text(sent_view(interaction.followup.send)))
+        self.assertIn("Ask me again in a minute", view_text(sent_view(interaction.followup.send)))
 
     async def test_a_queue_question_gets_the_live_numbers(self):
         result = StatusResult(True, 0.1, 200, {"free_queued": 3, "free_queue_closed": False, "workers_online": 34})
@@ -139,7 +139,7 @@ class PrivateAnswerTests(unittest.IsolatedAsyncioTestCase):
             interaction, provider = await self.ask(fake_message("free queue"))
         provider.assert_not_awaited()
         self.assertTrue(interaction.followup.send.await_args.kwargs["ephemeral"])
-        self.assertIn("**Free queue:** 3 (open)", view_text(sent_view(interaction.followup.send)))
+        self.assertIn("Free queue\n**Open**\n**3** waiting", view_text(sent_view(interaction.followup.send)))
 
     async def test_normal_answers_hide_the_label(self):
         message = fake_message("help")
