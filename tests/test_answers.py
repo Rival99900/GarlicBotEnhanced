@@ -128,19 +128,19 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
             _message, provider = await self.ask("is it busy")
         self.assertIn("<#123>", provider.await_args.kwargs["system_prompt"])
 
-    async def test_votes_keep_what_the_member_asked(self):
+    async def test_votes_get_only_the_answer_message(self):
         original = fake_message("my transfer stops at 50%")
         original.author.id = 333
         message = fake_message("", user=bot_user(), reference=SimpleNamespace(resolved=original))
         with patch("garlicbot.ai.ask", AsyncMock(return_value="Restart it.")), \
                 patch("garlicbot.feedback.ask", AsyncMock()) as votes:
             await chat.reply(message, chat.ANSWER_THAT_MESSAGE, bot_user())
-        self.assertEqual(votes.await_args.args[1], "my transfer stops at 50%")
+        votes.assert_awaited_once_with(message.reply.return_value)
 
     async def test_no_answer_never_quotes_the_guide(self):
         message, _ = await self.ask("I already paid for VIP but why don't I have priority?", answer=None)
         text = sent_text(message.reply)
-        self.assertIn("Mention me again", text)
+        self.assertIn("wiki", text)
         self.assertNotIn("Service", text)
 
     async def test_member_mentions_stay_readable_and_silent(self):

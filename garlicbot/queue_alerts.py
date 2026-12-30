@@ -58,7 +58,8 @@ def waiting() -> list[int]:
 
 
 def is_open(stats: dict) -> bool:
-    return config.QUEUE_ALERT_TEST or (stats.get("free_queue_closed") is False and stats.get("workers_online") != 0)
+    workers = stats.get("workers_online")
+    return config.QUEUE_ALERT_TEST or (stats.get("free_queue_closed") is False and type(workers) is int and workers > 0)
 
 
 def _links() -> list[Link]:
@@ -146,6 +147,11 @@ async def _toggle(user):
 async def _send(bot, user_id: int, stats: dict) -> None:
     try:
         user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+        # A member may opt out during the rate-limit pause or the fetch above.
+        with closing(_open()) as db:
+            if not db.execute("SELECT 1 FROM reopen_alerts WHERE user=? AND created>=?",
+                              (str(user_id), time.time() - KEEP_SECONDS)).fetchone():
+                return
         await user.send(view=alert_card(stats))
     except (discord.Forbidden, discord.NotFound):
         pass  # direct messages closed since, or no such account any more

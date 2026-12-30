@@ -16,7 +16,7 @@ from .ui import WIKI_LINK, Colors, Link, card, escape, fields, with_alert_button
 FETCH_TIMEOUT = 15
 BUSY_QUEUE = 100
 
-DEFAULT_CLOSED_MESSAGE = "The free queue is currently suspended until further notice. Priority remains available."
+DEFAULT_CLOSED_MESSAGE = "The free save queue is paused. Check live stats for reopening. Free PPR has a separate allowance."
 CLOSED_MESSAGE_FILE = Path(os.environ.get(
     "GARLICBOT_QUEUE_MESSAGE_FILE", "~/.garlicbot_queue_message.txt")).expanduser()
 
@@ -110,17 +110,14 @@ def queue_state(stats: dict) -> QueueState:
 
 
 def assessment(stats: dict, ppr_delay: bool = False) -> str:
-    rates = stats.get("stats") if isinstance(stats.get("stats"), dict) else {}
     free_queue = _count(stats.get("free_queued", stats.get("queued", 0)))
     workers = _count(stats.get("workers_online"))
-    users_online = _count(stats.get("online_now"))
-    ppr_rate = rates.get("ppr_submissions_per_min", 0)
     if ppr_delay:
         return (
-            "Delayed PPR is usually queue congestion, not a broken save or transfer. "
-            f"There are {workers} workers serving {users_online} users online, with PPR requests arriving at {ppr_rate}/min. "
-            "The workers cannot keep up, so free PPR jobs wait for available capacity. "
-            "Do not keep resubmitting; it adds more load and does not move you ahead. Priority is typically faster."
+            "PPR runs separately from the free save queue. Free accounts currently get "
+            "**15 requests per rolling 12 hours**. Check [Account](https://garlicsaves.com/account) "
+            "for your usage and next available time. If you still have requests left, "
+            "check the transfer error and live stats before retrying."
         )
     if stats.get("free_queue_closed") is True:
         return escape(closed_message())
@@ -159,9 +156,9 @@ def status_card(result: StatusResult, ppr_delay: bool = False, show_priority: bo
     free_queue = _count(stats.get("free_queued", stats.get("queued", 0)))
     workers = _count(stats.get("workers_online"))
     closed = stats.get("free_queue_closed") is True
-    busy = free_queue >= 100 or workers == 0 or ppr_delay
+    busy = free_queue >= 100 or workers == 0
     free_indicator = "🔴" if closed else "🟡" if busy else "🟢"
-    free_state = "closed" if closed else "high demand" if busy else "open"
+    free_state = "paused" if closed else "high demand" if busy else "open"
     free_label = f"{free_queue} ({free_state})"
 
     # Keep the three rate metrics on the same line when space allows.
@@ -181,5 +178,5 @@ def status_card(result: StatusResult, ppr_delay: bool = False, show_priority: bo
         assessment(stats, ppr_delay).replace(" Priority is typically faster.", "") if not show_priority else assessment(stats, ppr_delay),
         settings["queue_message"],
         color=int(settings["queue_color"][1:], 16),
-        links=[*(links if show_priority else links[:1]), WIKI_LINK],
+        links=[*(links if show_priority and not ppr_delay else links[:1]), WIKI_LINK],
     ))

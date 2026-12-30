@@ -92,7 +92,7 @@ class QueueMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("🔴 **Decrypt** · failed", text)
         self.assertIn("⚪ **Resign** · not tested yet", text)
         self.assertIn("**152** saves per minute", text)
-        self.assertEqual(view_links(view), ["https://garlicsaves.com/stats", "https://garlicsaves.com/donate/priority",
+        self.assertEqual(view_links(view), ["https://garlicsaves.com/stats", "https://garlicsaves.com/plans/priority",
                                             "https://wiki.garlicsaves.com"])
         self.assertLess(view.total_children_count, 40)
 

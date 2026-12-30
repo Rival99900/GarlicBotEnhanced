@@ -36,6 +36,12 @@ class WikiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(topics[0].url, "https://wiki.garlicsaves.com/")
         self.assertEqual(wiki.parse("<html>maintenance</html>"), ())
 
+    def test_offline_links_stay_on_the_wiki(self):
+        with patch.object(wiki, "_topics", wiki.parse(PAGE)):
+            self.assertIn("https://wiki.garlicsaves.com/resign/", chat.no_answer_text(None, "target profile"))
+            self.assertNotIn("/resign/", chat.no_answer_text(None, "unrelated"))
+        self.assertFalse(any(".." in t.anchor for t in wiki.parse(PAGE.replace("resign", "../other"))))
+
     def test_ids_can_be_missing(self):
         topics = wiki.parse(PAGE.replace('<article id="resign">', "<article>"))
         self.assertEqual(topics[-1].anchor, "resign")
@@ -100,7 +106,7 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_missing_channel_is_logged(self):
         bot = SimpleNamespace(user=bot_user(), get_guild=lambda _id: SimpleNamespace(text_channels=[]))
         payload = SimpleNamespace(emoji=feedback.BAD, user_id=7, message_id=8003, channel_id=2, guild_id=1, member=None)
-        await feedback.ask(sent_message(8003), "q", "a")
+        await feedback.ask(sent_message(8003))
         with self.assertLogs("garlic-discord-mod", "WARNING") as logs:
             await feedback.reaction_added(payload, bot)
         self.assertIn("#ai-logs", logs.output[0])
@@ -111,7 +117,7 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
         bot = SimpleNamespace(user=bot_user(), get_guild=lambda _id: SimpleNamespace(text_channels=[staff]),
                               get_channel=lambda _id: staff)
         payload = SimpleNamespace(emoji=feedback.BAD, user_id=7, message_id=8002, channel_id=2, guild_id=1, member=None)
-        await feedback.ask(sent_message(8002), "q", "a")
+        await feedback.ask(sent_message(8002))
         with patch.object(feedback, "UPDATE_SECONDS", 0.05):
             for _ in range(10):
                 await feedback.reaction_added(payload, bot)
@@ -120,10 +126,10 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
             report.edit.assert_not_awaited()
             await feedback._waiting[8002]
         report.edit.assert_awaited_once()
-        self.assertIn("Nobody, reaction was removed.", view_text(sent_view(report.edit)))  # the last state
+        self.assertIn("Negative votes: 0", view_text(sent_view(report.edit)))  # the last state
 
     @patch.object(feedback, "UPDATE_SECONDS", -1)
-    async def test_one_report_lists_everyone_who_chose_bad(self):
+    async def test_one_report_counts_negative_votes(self):
         report = SimpleNamespace(edit=AsyncMock())
         staff = fake_channel(name="ai-logs", get_partial_message=lambda _id: report)
         guild = SimpleNamespace(text_channels=[staff])
@@ -137,7 +143,7 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
             return view_text(sent_view(report.edit))
 
         good, bad = feedback.totals()
-        await feedback.ask(sent_message(8001), "why?", "**because**")
+        await feedback.ask(sent_message(8001))
         await feedback.reaction_added(payload(222, feedback.BAD), bot)  # the bot's own reaction
         await feedback.reaction_added(payload(1, feedback.GOOD), bot)
         await feedback.reaction_added(payload(2, feedback.BAD, message=1), bot)  # not an AI answer
@@ -145,19 +151,38 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*(feedback.reaction_added(payload(user, feedback.BAD), bot) for user in (2, 3)))
         staff.send.assert_awaited_once()
         text = view_text(sent_view(staff.send))
-        self.assertIn("**because**", text)
+        self.assertIn("Negative votes:", text)
+        self.assertNotIn("<@", text)
         self.assertTrue(text.endswith("-# 🧄 GarlicBot AI"))  # no wiki link for staff
-        self.assertIn("**Marked by (2):** <@2>, <@3>", edited())
+        self.assertIn("Negative votes: 2", edited())
         await feedback.reaction_added(payload(1, feedback.BAD), bot)  # changed their mind
-        self.assertIn("(3):** <@2>, <@3>, <@1>", edited())
+        self.assertIn("Negative votes: 3", edited())
         await feedback.reaction_removed(payload(1, feedback.GOOD), bot)  # their old vote: nothing changes
         self.assertEqual(feedback.totals(), (good, bad + 3))
         for user in (1, 2, 3):
             await feedback.reaction_removed(payload(user, feedback.BAD), bot)
-        self.assertIn("**Marked by:** Nobody, reaction was removed.", edited())
+        self.assertIn("Negative votes: 0", edited())
         await feedback.reaction_added(payload(3, feedback.BAD), bot)
-        self.assertIn("(1):** <@3>", edited())
+        self.assertIn("Negative votes: 1", edited())
         staff.send.assert_awaited_once()
+
+    def test_refuse_public_ambiguous_or_nonstaff_destinations(self):
+        staff = fake_channel(name="ai-logs")
+        guild = SimpleNamespace(text_channels=[staff])
+        self.assertIs(feedback.staff_channel(guild, "ai-logs"), staff)
+        guild.text_channels.append(fake_channel(name="ai-logs"))
+        self.assertIsNone(feedback.staff_channel(guild, "ai-logs"))
+        guild.text_channels.pop()
+        for access in (True, None):
+            with patch.object(staff, "overwrites_for", return_value=SimpleNamespace(view_channel=access)):
+                self.assertIsNone(feedback.staff_channel(guild, "ai-logs"))
+        staff.overwrites[MagicMock(id=12)] = SimpleNamespace(view_channel=True)
+        self.assertIsNone(feedback.staff_channel(guild, "ai-logs"))
+        role = SimpleNamespace(permissions=SimpleNamespace(administrator=False, manage_messages=False))
+        staff.guild.get_role = lambda _: role
+        self.assertIsNone(feedback.staff_channel(guild, "ai-logs"))
+        role.permissions.manage_messages = True
+        self.assertIs(feedback.staff_channel(guild, "ai-logs"), staff)
 
     def test_database_of_the_first_version_is_upgraded(self):
         with tempfile.TemporaryDirectory() as folder, \
@@ -167,7 +192,9 @@ class VoteTests(unittest.IsolatedAsyncioTestCase):
                            "reported INTEGER DEFAULT 0, created REAL)")
                 db.execute("INSERT INTO answers VALUES ('5', 'q', 'a', 1, 0)")
             self.assertTrue(feedback.vote(5, 1, feedback.BAD))
-            self.assertEqual(feedback._report_data(5), ("q", "a", None, None, ["1"]))
+            feedback.prune()
+            self.assertIsNone(feedback._report_data(5))
+            self.assertEqual(feedback.totals(), (0, 0))
 
 
 if __name__ == "__main__":

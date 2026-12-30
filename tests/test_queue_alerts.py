@@ -44,6 +44,17 @@ class QueueAlertTests(unittest.IsolatedAsyncioTestCase):
             await queue_alerts.button_pressed(interaction)
         return sent_text(interaction.followup.send)
 
+    async def test_cancel_during_member_fetch(self):
+        user = member()
+        async def fetch(user_id):
+            queue_alerts.remove(user_id)
+            return user
+        queue_alerts.add(user.id)
+        bot = SimpleNamespace(get_user=lambda _: None, fetch_user=fetch)
+        self.assertFalse(queue_alerts.is_open({"free_queue_closed": False}))
+        await queue_alerts.check(bot, result())
+        user.send.assert_not_awaited()
+
     async def test_reopening(self):
         user = member()
         bot = SimpleNamespace(get_user=lambda _id: user)

@@ -74,21 +74,21 @@ class StatusTests(unittest.TestCase):
         self.assertIn("**Workers:** 30", text)
         self.assertIn("Free jobs are processing", text)
         self.assertEqual(view_color(view), Colors.OK)
-        self.assertIn("https://garlicsaves.com/donate/priority", view_links(view))
+        self.assertIn("https://garlicsaves.com/plans/priority", view_links(view))
 
     def test_busy_and_closed_queue(self):
         stats = dict(ONLINE, free_queued=510, free_queue_closed=True)
         view = status_card(StatusResult(True, 0.5, 200, stats))
-        self.assertIn("510 (closed)", view_text(view))
-        self.assertIn("suspended until further notice", view_text(view))
+        self.assertIn("510 (paused)", view_text(view))
+        self.assertIn("free save queue is paused", view_text(view))
         self.assertEqual(view_color(view), Colors.OK)
         self.assertIn("very high", assessment(dict(ONLINE, free_queued=150)))
         self.assertIn("No volunteer workers", assessment(dict(ONLINE, workers_online=0)))
 
     def test_ppr_delay_explains_the_queue(self):
         text = view_text(status_card(StatusResult(True, 0.2, 200, ONLINE), ppr_delay=True))
-        self.assertIn("Delayed PPR is usually queue congestion", text)
-        self.assertIn("30 workers serving 1200 users", text)
+        self.assertIn("PPR runs separately", text)
+        self.assertIn("15 requests per rolling 12 hours", text)
 
     def test_http_error_and_unreachable(self):
         self.assertIn("HTTP 503", view_text(status_card(StatusResult(False, 1.0, 503))))
@@ -105,7 +105,7 @@ class PlayStationErrorTests(unittest.TestCase):
     def test_queue_backed_up(self):
         view = playstation_errors.error_card("nw-102254-4")
         self.assertIn("GarlicSaves is backed up", view_text(view))
-        self.assertIn("https://garlicsaves.com/donate/priority", view_links(view))
+        self.assertIn("https://garlicsaves.com/plans/priority", view_links(view))
 
     def test_network_codes(self):
         view = playstation_errors.error_card("NW-102264-1")
@@ -296,7 +296,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_one_member_repeating_a_question_gets_one_card(self):
         with patch.object(autoresponse, "load", lambda: dict(autoresponse.DEFAULTS)):  # the normal cooldowns
-            sent = [await self.ask("free queue") for _ in range(4)]
+            sent = [await self.ask("is the free queue open") for _ in range(4)]
             other = await self.ask("how do i get priority")
         self.assertEqual([message.reply.await_count for message in sent], [1, 0, 0, 0])
         self.assertEqual([message.add_reaction.await_count for message in sent], [0, 1, 1, 1])
@@ -426,8 +426,8 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         cases = {
             "how do i get priority?": "👑 GarlicSaves Priority",
             "is garlicsaves down?": "[GarlicSaves](https://garlicsaves.com) is online",
-            "my ppr is stuck in the queue": "Delayed PPR",
-            "it says invalid api": "Outdated GarlicTransfer",
+            "my ppr is stuck in the queue": "PPR runs separately",
+            "it says invalid api": "GarlicTransfer authorization",
             "ps5 not found after update": "Windows network setup",
         }
         for text, expected in cases.items():
@@ -450,7 +450,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             message = await self.ask("garlic is downed")
         view = sent_view(message.reply)
         self.assertIn("HTTP 503", view_text(view))
-        self.assertNotIn("https://garlicsaves.com/donate/priority", view_links(view))
+        self.assertNotIn("https://garlicsaves.com/plans/priority", view_links(view))
 
     async def test_separate_questions_and_duplicate_cooldown(self):
         with patch.object(autoresponse, "fetch_status", AsyncMock(return_value=StatusResult(
@@ -463,7 +463,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             True, 0.2, 200, dict(ONLINE, free_queue_closed=True)))) + "\n-# 🧄 GarlicBot")
         self.assertEqual(view_color(view), Colors.OK)
         view = sent_view(second.reply)
-        self.assertIn("[GarlicSaves](https://garlicsaves.com/donate/priority) - Free Queue", view_text(view))
+        self.assertIn("[GarlicSaves](https://garlicsaves.com/plans/priority) - Free Queue", view_text(view))
         self.assertIn("No ETA yet", view_text(view))
         self.assertEqual(view_color(view), 0x5865F2)
         for message in (first, second):
@@ -488,7 +488,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             message = await self.ask("is garlic down")
         view = sent_view(message.reply)
         self.assertIn("Queue status unavailable", view_text(view))
-        self.assertNotIn("https://garlicsaves.com/donate/priority", view_links(view))
+        self.assertNotIn("https://garlicsaves.com/plans/priority", view_links(view))
 
     async def test_channel_cooldown_and_cache(self):
         settings = dict(autoresponse.DEFAULTS)

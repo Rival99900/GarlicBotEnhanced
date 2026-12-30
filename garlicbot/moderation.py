@@ -246,5 +246,23 @@ def channel_label(channel) -> str:
     return mention if isinstance(mention, str) else f"#{getattr(channel, 'name', '?')}"
 
 
+def staff_channel(guild, name):
+    """Fail closed on ambiguous names, public access and non-staff grants."""
+    matches = [c for c in getattr(guild, "text_channels", ()) if c.name == name]
+    if len(matches) != 1:
+        return None
+    channel = matches[0]
+    default = channel.guild.default_role
+    if channel.overwrites_for(default).view_channel is not False:
+        return None
+    for target, overwrite in channel.overwrites.items():
+        if overwrite.view_channel is not True or target == channel.guild.me:
+            continue
+        role = channel.guild.get_role(target.id)
+        if role is None or not (role.permissions.administrator or role.permissions.manage_messages):
+            return None
+    return channel
+
+
 def find_log_channel(guild):
-    return discord.utils.get(guild.text_channels, name=config.LOG_CHANNEL_NAME)
+    return staff_channel(guild, config.LOG_CHANNEL_NAME)

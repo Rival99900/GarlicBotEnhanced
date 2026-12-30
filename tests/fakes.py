@@ -41,6 +41,9 @@ def channel(name="support", channel_id=10, **extra):
     values = dict(id=channel_id, name=name, fetch_message=AsyncMock(), send=AsyncMock(return_value=sent_message()),
                   edit=AsyncMock(), history=empty_history, parent_id=None)
     values.update(extra)
+    values.setdefault("guild", SimpleNamespace(default_role=object(), me=None, get_role=lambda _: None))
+    values.setdefault("overwrites_for", lambda _: SimpleNamespace(view_channel=False))
+    values.setdefault("overwrites", {})
     return SimpleNamespace(**values)
 
 

@@ -58,12 +58,17 @@ POST_WORDS_RE = re.compile(r"\b(?:ask|tell|say|post|send|write|announce|message|
 _last_react = 0.0
 
 
-def no_answer_text(guild=None) -> str:
+def no_answer_text(guild=None, question="") -> str:
     """No AI provider answered. Says so, and never guesses an answer from keywords."""
     help_channel = discord.utils.get(getattr(guild, "text_channels", None) or [], name=config.HELP_CHANNEL)
     where = f"<#{help_channel.id}>" if help_channel else f"#{config.HELP_CHANNEL}"
-    return (f"I don't have an answer right now. Mention me again in a minute, look in the wiki "
-            f"({config.WIKI_URL}), or ask in {where}.")
+    topics = wiki.pick(question, limit=1)
+    if topics:
+        topic = topics[0]
+        terms = knowledge.word_set(question)
+        if terms & knowledge.word_set(topic.title) or len(terms & knowledge.word_set(topic.text)) >= 2:
+            return f"I don't have an answer right now. This wiki guide may help: {topic.url} You can also ask in {where}."
+    return f"I don't have an answer right now. Check the wiki ({config.WIKI_URL}) or ask in {where}."
 
 
 @asynccontextmanager
@@ -216,14 +221,12 @@ async def _context(message, text, original, bot_user, is_modlog: bool = False) -
 async def private_answer(selected: discord.Message, asker, bot_user) -> str:
     """The answer to "Ask GarlicBot" on a message. Only the member who asked sees it."""
     question = SimpleNamespace(author=asker, guild=selected.guild, channel=selected.channel)
-    context = await _context(selected, EXPLAIN_THAT_MESSAGE, selected, bot_user)
+    context = "Selected message:\n" + message_text(selected)[:1500] + "\n\n"
     with tempfile.TemporaryDirectory(prefix="garlicbot_images_") as folder:
         images = await download_images(selected, os.path.realpath(folder))
         await wiki.refresh()
         answer = await _ask(question, EXPLAIN_THAT_MESSAGE, context, images, bot_user, False, message_text(selected))
-    answer, problem = outage.split_label(answer)
-    if answer:
-        await outage.note_answer(selected, selected.author, answer, problem, bool(images))
+    answer, _ = outage.split_label(answer)
     return answer
 
 
@@ -249,10 +252,10 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
         return
     try:
         if answer:
-            await _publish(message, text, answer, bot_user, helped, _question(message, text, original))
+            await _publish(message, text, answer, bot_user, helped)
         else:
             log.warning("No usable AI answer for message %s", message.id)
-            await reply_card(message, bot_card(no_answer_text(message.guild), mention=mentions([message.author])),
+            await reply_card(message, bot_card(no_answer_text(message.guild, topic), mention=mentions([message.author])),
                              allowed_mentions=pings([message.author]))
     except discord.HTTPException as exc:
         log.warning("chat reply failed: %s", exc)
@@ -284,7 +287,7 @@ async def _ask(message, text, context, images, bot_user, is_modlog, topic="", he
         # Only English words can be matched with the wiki, so other languages get all of it.
         system.append(wiki.context(topic or text, everything=maybe_not_english(topic if text.startswith("[") else text),
                                    always=("error-codes",) if images else ()))
-        if message.channel.name == config.HELP_CHANNEL or help_wanted(text):
+        if text != EXPLAIN_THAT_MESSAGE and (message.channel.name == config.HELP_CHANNEL or help_wanted(text)):
             system.append(knowledge.source_context())
     system_prompt = "\n\n".join(part for part in system if part)
 
@@ -329,16 +332,7 @@ def helped_members(message, text, original, bot_user) -> list:
     return []
 
 
-def _question(message, text, original) -> str:
-    """What the staff card shows as the question: never the notes meant for the AI."""
-    if not text.startswith("[no text"):
-        return text
-    if text == ANSWER_THAT_MESSAGE and original and (quoted := message_text(original)):
-        return quoted
-    return "(only a screenshot)"
-
-
-async def _publish(message, text, answer, bot_user, helped=(), question="") -> None:
+async def _publish(message, text, answer, bot_user, helped=()) -> None:
     """Reply to the member, or post for staff who asked to tell someone something."""
     target = _target_channel(message, text)
     others = list(helped)
@@ -351,7 +345,7 @@ async def _publish(message, text, answer, bot_user, helped=(), question="") -> N
             answer_for.set(((), False))  # this one is for the staff member
             await reply_card(message, bot_card(f"Posted in {target.mention}."))
         if others:
-            await feedback.ask(sent, question or text, answer)
+            await feedback.ask(sent)
     else:
         # "can you help @someone": show who the answer is for. Only staff can make the bot notify others.
         people = others or [message.author]
@@ -359,7 +353,7 @@ async def _publish(message, text, answer, bot_user, helped=(), question="") -> N
         sent = await reply_card(message, first, footer=not rest, allowed_mentions=pings([message.author]))
         for view in rest:
             sent = await send_card(message.channel, view, footer=False)  # answer_cards adds it to the last one
-        await feedback.ask(sent, question or text, answer)
+        await feedback.ask(sent)
     log.info("  chat reply in #%s to %s (dest=#%s)", message.channel.name,
              message.author.display_name, destination.name)
 

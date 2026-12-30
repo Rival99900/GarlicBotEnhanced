@@ -67,7 +67,8 @@ Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallb
 - Claude and Gemini can read screenshots, also from the message a member replies to.
 - **Ask GarlicBot** in the menu of any message (Apps) gives an answer only the member sees.
 - A mention without a question gets "What do you need help with?".
-- Members vote on answers with ✅ and ❌. The first ❌ posts the question and answer in `#ai-logs` (create it, staff only), on a card that lists everyone who chose ❌. Votes are kept for 90 days and `/ai_status` shows the totals. The bot needs **Add Reactions**.
+- Members vote on answers with ✅ and ❌. Staff receive a negative vote count and a link to the original Discord message. The feedback database keeps IDs, timestamps and votes for 90 days with hourly cleanup. It stores no question or answer text. Discord controls retention of staff posts. The bot needs **Add Reactions**.
+- For staff reports, explicitly deny **View Channel** to @everyone. Only roles with server-wide Manage Messages or Administrator and the bot itself may have explicit grants. Public or ambiguous destinations are skipped.
 - Chat and moderation wait in separate lanes, so moderation never delays a question.
 - Claude runs with its tools off. For a screenshot it can only read the folder that holds it.
 
@@ -122,7 +123,7 @@ Only `DISCORD_BOT_TOKEN` is required.
 | `GARLICBOT_AI_DEADLINE` | `150` | Seconds for all providers together |
 | `GARLICBOT_AI_COLOR` | `#3B82F6` | Colour of the cards with AI answers, error codes and information |
 | `GARLICBOT_FEEDBACK_CHANNEL` | `ai-logs` | Where answers marked ❌ are posted |
-| `GARLICBOT_FEEDBACK_FILE` | `~/.garlicbot_feedback.sqlite3` | Answers and votes |
+| `GARLICBOT_FEEDBACK_FILE` | `~/.garlicbot_feedback.sqlite3` | Message IDs and votes |
 | `GARLICBOT_AI_CLAIMS_FILE` | `~/.garlicbot_ai_claims.sqlite3` | Prevents two processes from answering twice |
 
 </details>

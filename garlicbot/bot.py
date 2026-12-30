@@ -151,7 +151,7 @@ async def _private_cards(message: discord.Message, asker) -> list:
         result = await autoresponse.cached_status(autoresponse.load())
         return [with_footer(status_card(result, show_priority=not has_priority(asker)))]
     answer = await chat.private_answer(message, asker, bot.user)
-    return answer_cards(answer) if answer else [bot_card(chat.no_answer_text(message.guild))]
+    return answer_cards(answer) if answer else [bot_card(chat.no_answer_text(message.guild, message_text(message)))]
 
 
 @bot.tree.context_menu(name="Ask GarlicBot")
@@ -238,6 +238,8 @@ async def on_ready():
         forum_cleanup.start()
     if config.QUEUE_MONITOR_ENABLED and not queue_status_refresh.is_running():
         queue_status_refresh.start()
+    if not feedback_cleanup.is_running():
+        feedback_cleanup.start()
     if not queue_alert_check.is_running():
         queue_alert_check.start()
 
@@ -321,6 +323,14 @@ async def queue_status_refresh():
 @queue_status_refresh.before_loop
 async def before_queue_status_refresh():
     await bot.wait_until_ready()
+
+
+@tasks.loop(hours=1)
+async def feedback_cleanup():
+    try:
+        feedback.prune()
+    except Exception:
+        log.exception("feedback cleanup failed")
 
 
 @tasks.loop(minutes=1)

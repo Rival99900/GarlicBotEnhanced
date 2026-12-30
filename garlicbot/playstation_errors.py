@@ -200,9 +200,9 @@ def error_card(code: str, results: list[dict] | None = None, source: str = "garl
     if normalized == QUEUE_BACKED_UP:
         return card(
             f"{normalized} · GarlicSaves is backed up",
-            "Free PPR jobs wait when the workers cannot keep up. This is not a problem with your save or your network.",
-            "**Priority Queue** usually avoids this delay. Resubmitting does not move you ahead.",
-            color=Colors.INFO,
+            "Check the live service status and your [Account](https://garlicsaves.com/account) for PPR availability.",
+            "Free PPR has a separate allowance from the free save queue. If you reached your limit, wait for the time shown in Account.",
+            color=Colors.WARN,
             links=[Link("Get Priority", config.PRIORITY_URL, "⚡"), Link("Live queue", config.STATS_PAGE_URL, "📊")],
         )
 

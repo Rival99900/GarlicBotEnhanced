@@ -17,6 +17,7 @@ class OutageTests(unittest.IsolatedAsyncioTestCase):
         outage._reports.clear()
         self.card = SimpleNamespace(edit=AsyncMock())
         self.log = channel(name="mod-log", send=AsyncMock(return_value=self.card))
+        self.card.channel = self.log
         self.guild = SimpleNamespace(id=1, text_channels=[self.log])
         for name, value in (("OUTAGE_MEMBERS", 3), ("OUTAGE_MINUTES", 15)):
             patcher = patch.object(config, name, value)
@@ -101,12 +102,15 @@ class PrivateAnswerTests(unittest.IsolatedAsyncioTestCase):
             user=SimpleNamespace(id=50, display_name="asker", roles=[]),
             response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
         with patch("garlicbot.ai.ask", AsyncMock(return_value=answer)) as provider:
-            await garlicbot.ask_garlicbot(interaction, message)
+            await garlicbot.ask_garlicbot.callback(interaction, message)
         return interaction, provider
 
     async def test_only_the_member_sees_the_answer(self):
         message = fake_message("my transfer stops at 50%")
-        interaction, provider = await self.ask(message)
+        with patch("garlicbot.chat._history", AsyncMock()) as history, patch("garlicbot.outage.note_answer", AsyncMock()) as note:
+            interaction, provider = await self.ask(message)
+        history.assert_not_awaited()
+        note.assert_not_awaited()
         sent = interaction.followup.send
         self.assertTrue(sent.await_args.kwargs["ephemeral"])
         self.assertIn("Restart it.", view_text(sent_view(sent)))

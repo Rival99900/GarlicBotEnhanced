@@ -27,7 +27,7 @@ DEFAULTS = {
                  "garlic isn't working", "garlicsaves isn't working", "free alternative",
                  "another way to decrypt saves"],
     "title": "GarlicSaves - Queue Notice",
-    "message": "Free access is suspended until further notice.",
+    "message": "The free save queue is paused. Check live stats for reopening. PPR has a separate allowance.",
     "color": "#E67E22",
     "button": "Get Priority",
     "url": config.PRIORITY_URL,
@@ -40,16 +40,16 @@ DEFAULTS = {
     "followup_seconds": 90,
     "context_matching": True,
     "variant2_title": "GarlicSaves - Queue Notice",
-    "variant2_message": "Free access is suspended until further notice.",
+    "variant2_message": "The free save queue is paused. Check live stats for reopening. PPR has a separate allowance.",
     "variant2_color": "#E67E22",
     "variant2_button": "Get Priority",
     "variant2_url": config.PRIORITY_URL,
     "variant2_enabled": False,
     "reopening_title": "GarlicSaves - Free Queue",
-    "reopening_message": "You can still process your saves with Priority.",
+    "reopening_message": "Check live stats for the free save queue. Priority has its own queue.",
     "reopening_eta": "No ETA yet",
     "payment_title": "GarlicSaves - Free Queue",
-    "payment_message": "There is currently no confirmed reopening date for the free queue.",
+    "payment_message": "Check live stats for the free save queue. For payment help, use Account on GarlicSaves.",
     "payment_color": "#5865F2",
     "payment_button": "Live stats",
     "payment_url": config.STATS_PAGE_URL,
@@ -63,17 +63,13 @@ DEFAULTS = {
     "priority_triggers": [],
     "priority_title": "👑 GarlicSaves Priority",
     "priority_message": "Get access to the Priority queue for faster save processing.",
-    "priority_details": ("⏱️ **$3 | 24 hours**\n"
-                         "✓ Up to 100 successful API jobs\n\n"
-                         "⭐ **$5 | 30 days (Recommended)**\n"
-                         "✓ Unlimited successful API jobs\n"
-                         "✓ Process 2 save jobs at once\n"
-                         "✓ Monthly, cancel anytime, or one-time\n\n"
-                         "📅 **Longer passes, one-time**\n"
-                         "✓ $10 for 65 days · $15 for 120 days · $39.99 for 365 days\n\n"
-                         "❤️ **Support GarlicSaves**\n"
-                         "-# 15 API jobs/min, including PPR. Jobs count as operations, not individual saves. "
-                         "Priority does not fix network, app or save errors."),
+    "priority_details": ("⭐ **$5 | Monthly Priority**\n"
+                         "✓ 25 GB of private backups. The $5 one-time pass can switch to monthly for $0 today in Account if eligible.\n\n"
+                         "👑 **$15 | Four-month Supporter**\n"
+                         "✓ 120 days, one payment and 25 GB of private backups\n\n"
+                         "👑 **$39.99 | Annual Supporter**\n"
+                         "✓ 365 days, one payment and 25 GB of private backups\n\n"
+                         "-# 2 active save jobs and 15 API jobs/min, including PPR. See plans for other passes."),
     "priority_color": "#D4AF37",
     "priority_button": "Get Priority",
     "priority_url": config.PRIORITY_URL,
@@ -116,7 +112,7 @@ def load():
                             "Priority does not fix network or save errors."),
                 "color": ("#ED4245", "#D4AF37"),
                 "variant2_title": ("⚠️ Free Access Unavailable",),
-                "variant2_message": ("The free queue is suspended until further notice. "
+                "variant2_message": ("The free queue is paused until further notice. "
                                      "You can still process saves with Priority.",),
                 "variant2_color": ("#ED4245",),
                 "variant2_button": ("Continue with Priority",),
@@ -216,6 +212,8 @@ def load():
                     "• Does not fix network, console or save errors",
             ):
                 data["priority_details"] = DEFAULTS["priority_details"]
+            if "$10 | 65 days" in data.get("priority_details", "") and "$3 | 24-hour pass" in data["priority_details"]:
+                data["priority_details"] = DEFAULTS["priority_details"]
             return {**DEFAULTS, **data}
     except (OSError, ValueError):
         pass
@@ -305,6 +303,8 @@ def free_help_requested(value, text):
 
 def match_key(text, triggers, context_matching=True, reopening_triggers=None, service_triggers=(), priority_triggers=(), payment_triggers=None):
     normalized = " " + normalize(text) + " "
+    if normalized.strip() == "free queue":
+        return None
     # Refund and billing discussions need staff assistance, not sales cards.
     if re.search(r"\b(?:refund\w*|chargeback\w*|pirate a paid service|paid cooldown|paid coldown)\b", normalized):
         return None
@@ -368,8 +368,6 @@ def match_key(text, triggers, context_matching=True, reopening_triggers=None, se
     if any(normalize(t) and (" " + normalize(t) + " ") in normalized for t in reopening_triggers):
         return "reopening"
     if context_matching:
-        if normalized.strip() == "free":
-            return "free"
         if re.fullmatch(r"(?:any )?eta (?:for |on )?(?:the )?free(?: queue)?|free(?: queue)? eta", normalized.strip()):
             return "reopening"
         if (re.search(r"\bfree\b", normalized)
@@ -425,7 +423,7 @@ def count_label(stats, key):
 def response_card(settings, variant=1, stats=None):
     prefix = "variant2_" if variant == 2 else ""
     stats = stats or {}
-    queue = f"🔴 **Free queue:** Suspended · ⭐ **Priority queue:** {count_label(stats, 'priority_queued')}"
+    queue = f"🔴 **Free queue:** Paused · ⭐ **Priority queue:** {count_label(stats, 'priority_queued')}"
     metrics = f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}"
     message = settings[prefix + "message"].replace("\n\n", "\n")
     return with_alert_button(card(linked_title(settings[prefix + "title"], settings[prefix + "url"]), queue + "\n" + metrics,
@@ -435,7 +433,7 @@ def response_card(settings, variant=1, stats=None):
 
 
 def reopening_card(settings):
-    summary = ("🔴 **Status:** Suspended\n"
+    summary = ("🔴 **Status:** Paused\n"
                f"🕒 **Reopening:** {settings['reopening_eta']}\n"
                "⭐ **Priority:** Available")
     return with_alert_button(card(linked_title(settings["reopening_title"], settings["reopening_url"]), summary,
@@ -458,10 +456,10 @@ def priority_availability_card(result):
         color = 0x57F287
     else:
         priority = "🟡 **Priority queue:** Unconfirmed"
-        message = ("The free queue is suspended separately from Priority. Check live stats for updates."
+        message = ("The free queue is paused separately from Priority. Check live stats for updates."
                    if result.ok else "Unable to reach live stats. Try again shortly.")
         color = Colors.WARN
-    free_label = ("🔴 **Free queue:** Suspended" if free is True else
+    free_label = ("🔴 **Free queue:** Paused" if free is True else
                   "🟢 **Free queue:** Open" if free is False else "⚪ **Free queue:** Unconfirmed")
     metrics = (f"⭐ **Priority jobs queued:** {count_label(stats, 'priority_queued')}\n"
                f"**Workers:** {count_label(stats, 'workers_online')} · **Users:** {count_label(stats, 'online_now')}")
@@ -471,7 +469,7 @@ def priority_availability_card(result):
 
 def payment_card(settings, result=None):
     if result is None or (result.ok and result.stats.get("free_queue_closed") is True):
-        summary = "🔴 **Status:** Suspended\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
+        summary = "🔴 **Status:** Paused\n" + f"🕒 **Reopening:** {settings['reopening_eta']}"
         message = settings["payment_message"]
     elif result.ok and result.stats.get("free_queue_closed") is False:
         summary = "🟢 **Status:** Open"

@@ -115,6 +115,9 @@ async def note(guild, member, problem: str, link: str = "") -> None:
         if report:
             report.members[member.id] = link
             if report.message and now - report.updated >= UPDATE_SECONDS:
+                channel = moderation.find_log_channel(guild)
+                if channel is None or report.message.channel.id != channel.id:
+                    return
                 report.updated = now
                 await report.message.edit(view=_card(problem, report.members), allowed_mentions=NO_PINGS)
             return

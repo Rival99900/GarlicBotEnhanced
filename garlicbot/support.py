@@ -151,8 +151,9 @@ def priority_card():
 
 def invalid_api_card():
     return card(
-        "Outdated GarlicTransfer",
-        "The global API key has been revoked. Update GarlicTransfer to the latest version.",
+        "GarlicTransfer authorization",
+        "Update GarlicTransfer, then open **Settings** and authorize this installation with your GarlicSaves account. "
+        "If all 10 personal slots are in use, choose one to replace. Never post your API key in chat.",
         color=Colors.ERROR,
         links=[Link("Latest release", config.RELEASES_URL, "⬇️")],
     )
@@ -171,7 +172,7 @@ def network_setup_card():
 def latest_release_card():
     return card(
         "Download GarlicTransfer",
-        "Get the latest release for Windows, macOS or Linux from GitHub.",
+        "Get the latest release for Windows, macOS, Linux, Android or iOS/iPadOS from GitHub.",
         color=Colors.BRAND,
         links=[Link("Latest release", config.RELEASES_URL, "⬇️")],
     )

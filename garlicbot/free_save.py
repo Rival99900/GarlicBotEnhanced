@@ -97,6 +97,8 @@ def limit_card(user_id: int):
     if user_id in _active:
         return card("One job at a time", "Your current job is still running. Its result will arrive here.",
                     color=Colors.WARN)
+    if len(_active) >= 4:
+        return card("Free saves are busy", "Please try again when a job finishes.", color=Colors.WARN)
     used = submissions(user_id)
     if len(used) >= DAILY_LIMIT:
         return card("Daily limit reached", f"You used your **{DAILY_LIMIT}** jobs. "
@@ -144,6 +146,8 @@ def _headers() -> dict[str, str]:
         key = KEY_FILE.read_text(encoding="utf-8").strip()
     except OSError:
         key = ""
+    if not key:
+        key = os.environ.get("GARLICBOT_SAVE_WORKER_KEY", "").strip()
     if not key:
         log.error("free-save: no key in %s", KEY_FILE)
         raise JobError("Free saves are not set up on this bot yet.")
@@ -313,6 +317,8 @@ class JobForm(ui.Modal):
             account = account_id(self.account.value) if self.account else None
             files = list(self.files.values)
             sample = list(self.sample.values) if self.sample else []
+            if sum(item.size for item in files + sample) > MAX_UPLOAD:
+                raise JobError("The save and sample together exceed 100 MB. Use the website for large saves.")
             check_files(self.operation, [item.filename for item in files])
             if sample:
                 check_files(self.operation, [item.filename for item in sample])

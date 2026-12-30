@@ -15,7 +15,7 @@ class AutoResponseTests(unittest.TestCase):
 
     def test_editable_triggers(self):
         self.assertFalse(autoresponse.matches("free queue", ["custom phrase"], False))
-        self.assertTrue(autoresponse.matches("free queue", ["custom phrase"], True))
+        self.assertFalse(autoresponse.matches("free queue", ["custom phrase"], True))
         self.assertTrue(autoresponse.matches("CUSTOM phrase!", ["custom phrase"]))
 
     def test_natural_questions(self):
@@ -42,7 +42,7 @@ class AutoResponseTests(unittest.TestCase):
 
     def test_short_free_questions(self):
         for text in ("free", "FREE?", "free ?"):
-            self.assertEqual(autoresponse.match_key(text, []), "free")
+            self.assertIsNone(autoresponse.match_key(text, []))
         for text in ("eta for free ?", "any ETA for free", "free eta", "eta on the free queue"):
             self.assertEqual(autoresponse.match_key(text, []), "reopening")
         self.assertIsNone(autoresponse.match_key("free shipping", []))
@@ -165,7 +165,9 @@ class FreeQueueConversationTests(unittest.TestCase):
 
     def test_real_queue_requests(self):
         triggers = autoresponse.DEFAULTS["triggers"]
-        for message in ("free", "free queue", "is free up", "is the free queue open",
+        self.assertIsNone(autoresponse.match_key("free", triggers))
+        self.assertIsNone(autoresponse.match_key("free queue", triggers))
+        for message in ("is free up", "is the free queue open",
                         "when will free come back", "free queue not working",
                         "can i decrypt for free", "any eta for the free queue"):
             with self.subTest(message=message):
