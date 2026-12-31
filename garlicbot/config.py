@@ -45,6 +45,7 @@ OLLAMA_MODEL = "qwen3:8b"
 OLLAMA_CONTEXT_LIMIT = 400_000
 
 FREE_QUEUE_LIMIT = _env_int("GARLICBOT_FREE_QUEUE_LIMIT", 500)  # shared by all free users, 0 hides the bar
+GUIDE_ONLY = os.environ.get("GARLICBOT_GUIDE_ONLY") == "1"
 AI_DEADLINE = _env_int("GARLICBOT_AI_DEADLINE", 150)  # seconds for all providers together
 
 # Server layout

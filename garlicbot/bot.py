@@ -150,6 +150,9 @@ async def _private_cards(message: discord.Message, asker) -> list:
         # The AI does not have the live numbers.
         result = await autoresponse.cached_status(autoresponse.load())
         return [with_footer(status_card(result, show_priority=not has_priority(asker)))]
+    if config.GUIDE_ONLY:
+        await chat.wiki.refresh()
+        return [chat.no_answer_card(message_text(message))]
     answer = await chat.private_answer(message, asker, bot.user)
     return answer_cards(answer) if answer else [chat.no_answer_card(message_text(message))]
 
@@ -596,7 +599,10 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
     if not is_modlog:
         now = time.time()
-        if now - _mention_cooldowns.get(message.author.id, 0) < config.MENTION_COOLDOWN:
+        wait = config.MENTION_COOLDOWN - (now - _mention_cooldowns.get(message.author.id, 0))
+        if wait > 0:
+            await reply_card(message, bot_card(f"Try again in {int(wait) + 1} seconds.", footer=None),
+                             mention_author=False)
             return True
         _mention_cooldowns[message.author.id] = now
     if support.latest_release_requested(clean):

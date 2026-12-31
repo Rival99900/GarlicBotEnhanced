@@ -305,6 +305,11 @@ async def reply(message: discord.Message, text: str, bot_user, is_modlog: bool =
         return
     if await already_replied(message, bot_user):
         return
+    if config.GUIDE_ONLY:
+        await wiki.refresh()
+        if not await already_replied(message, bot_user):
+            await reply_card(message, no_answer_card(text))
+        return
     async with _typing(message.channel):
         result = await _answer(message, text, bot_user, is_modlog)
     if await already_replied(message, bot_user):

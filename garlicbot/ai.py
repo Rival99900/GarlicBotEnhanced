@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
+import json
 import os
 import re
 import shutil
@@ -21,6 +23,7 @@ from pathlib import Path
 
 import aiohttp
 
+from . import config
 from .config import (
     AI_DEADLINE,
     CLAUDE_BIN,
@@ -325,16 +328,66 @@ async def _try_provider(name, call, timeout, ignore_pause=False):
     return result
 
 
+def _relay_images(paths):
+    """Bound the wire size and remove image metadata before sending screenshots."""
+    from PIL import Image, ImageOps
+
+    images = []
+    for path in paths[:config.MAX_IMAGES]:
+        with Image.open(path, formats=("PNG", "JPEG", "WEBP", "GIF")) as source:
+            if source.width * source.height > 24_000_000:
+                raise ValueError("Image too large")
+            source.thumbnail((1920, 1920))
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+            rgb = Image.new("RGB", image.size, "white")
+            rgb.paste(image, mask=image.getchannel("A"))
+            output = io.BytesIO()
+            rgb.save(output, format="JPEG", quality=90)
+            if output.tell() > 2 * 1024 * 1024:
+                raise ValueError("Image too large")
+            images.append(base64.b64encode(output.getvalue()).decode("ascii"))
+    return images
+
+
+async def relay_call(provider, prompt, system_prompt, image_paths=None):
+    """Use the private provider link. Fall back to the guide when disconnected."""
+    writer = None
+    try:
+        token = Path(os.getenv("GARLICBOT_AI_RELAY_TOKEN_FILE", "/etc/garlicbot-ai/token")).read_text().strip()
+        if not token:
+            return None
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection("127.0.0.1", 18973, limit=128 * 1024), 3)
+        request = dict(provider=provider, token=token, prompt=prompt[:24000],
+                       system=(system_prompt or "")[:90000])
+        if image_paths:
+            request["images"] = await asyncio.to_thread(_relay_images, image_paths)
+        writer.write(json.dumps(request).encode() + b"\n")
+        await writer.drain()
+        reply = await asyncio.wait_for(reader.readline(), 70)
+        return json.loads(reply)["answer"] if reply else None
+    except (ValueError, OSError, TimeoutError, KeyError):
+        return None
+    finally:
+        if writer:
+            writer.close()
+
+
 async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi, lane):
     deadline = time.monotonic() + AI_DEADLINE
     no_images = prompt + NO_IMAGES_NOTE if image_paths else prompt
-    providers = [("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)]
-    for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-        providers.append(("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95))
-    if allow_kimi:
-        providers.append(("Kimi", lambda: kimi_cli_call(no_images, system_prompt), 125))
-    if allow_ollama:
-        providers.append(("Ollama", lambda: ollama_call(no_images, system_prompt), 95))
+    if os.environ.get("GARLICBOT_AI_RELAY") == "1":
+        providers = [("Claude", lambda: relay_call("claude", prompt, system_prompt, image_paths), 75)]
+        if allow_kimi:
+            providers.append(("Kimi", lambda: relay_call("kimi", no_images, system_prompt), 75))
+    else:
+        providers = [("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)]
+        for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
+            providers.append(("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95))
+        if allow_kimi:
+            providers.append(("Kimi", lambda: kimi_cli_call(no_images, system_prompt), 125))
+        if allow_ollama:
+            providers.append(("Ollama", lambda: ollama_call(no_images, system_prompt), 95))
 
     async def first_answer(chosen, ignore_pause=False):
         quick = []
@@ -363,6 +416,8 @@ async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allo
 
 
 async def ask(prompt, system_prompt=None, image_paths=None, allow_ollama=True, allow_kimi=True, lane="chat"):
+    if config.GUIDE_ONLY:
+        return None
     slots = _slots.setdefault(lane, asyncio.Semaphore(LANES[lane]))
     ai_counts["requests"] += 1
     if _waiting[lane] >= MAX_WAITING[lane]:

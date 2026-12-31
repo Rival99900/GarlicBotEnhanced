@@ -514,9 +514,10 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
                       view_links(sent_view(message.reply)))
         self.assertFalse(support.latest_release_requested("what firmware is the latest"))
 
-    async def test_mention_cooldown_is_silent(self):
+    async def test_mention_cooldown_explains_the_wait(self):
         await self.ask("<@222> hello there", mention=True)
-        await self.ask("<@222> hello again", mention=True)
+        second = await self.ask("<@222> hello again", mention=True)
+        self.assertIn("Try again in", view_text(sent_view(second.reply)))
         self.assertEqual(chat.reply.call_count, 1)
 
 

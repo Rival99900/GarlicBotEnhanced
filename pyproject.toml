@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "aiohttp>=3.9",
+    "Pillow>=11.3,<13",
     "discord.py>=2.7,<3",  # file uploads in forms arrived in 2.7
 ]
 

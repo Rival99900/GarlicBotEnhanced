@@ -15,7 +15,7 @@ Python 3.10 or newer.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install aiohttp 'discord.py>=2.7,<3'
+.venv/bin/pip install aiohttp 'discord.py>=2.7,<3' 'Pillow>=11.3,<13'
 export DISCORD_BOT_TOKEN=...
 .venv/bin/python -m garlicbot
 ```
@@ -120,11 +120,25 @@ Only `DISCORD_BOT_TOKEN` is required.
 | `CLAUDE_BIN` | `claude` | Claude CLI, needs the `--tools` option |
 | `GEMINI_API_KEY` | none | Gemini is skipped without it |
 | `KIMI_BIN` | `kimi` | Kimi CLI |
+| `GARLICBOT_GUIDE_ONLY` | `0` | Set to `1` for guide links instead of AI replies |
+| `GARLICBOT_AI_RELAY` | `0` | Set to `1` to use a private AI worker |
+| `GARLICBOT_AI_RELAY_TOKEN_FILE` | See below | Path to the shared credential outside the repository |
 | `GARLICBOT_AI_DEADLINE` | `150` | Seconds for all providers together |
 | `GARLICBOT_AI_COLOR` | `#3B82F6` | Colour of the cards with AI answers, error codes and information |
 | `GARLICBOT_FEEDBACK_CHANNEL` | `ai-logs` | Where answers marked ❌ are posted |
 | `GARLICBOT_FEEDBACK_FILE` | `~/.garlicbot_feedback.sqlite3` | Message IDs and votes |
 | `GARLICBOT_AI_CLAIMS_FILE` | `~/.garlicbot_ai_claims.sqlite3` | Prevents two processes from answering twice |
+
+</details>
+
+<details>
+<summary><b>Optional AI worker</b></summary>
+
+Run `python -m garlicbot.relay` on a dedicated worker with Claude CLI configured. The worker listens on loopback port 18974. Use a private SSH tunnel from the bot's loopback port 18973 to the worker's loopback port 18974. Set `GARLICBOT_AI_RELAY=1` on the bot.
+
+Configure the same randomly generated secret in a private file on each host. The bot defaults to `/etc/garlicbot-ai/token` and the worker to `~/.config/garlicbot-ai/token`. Restrict access to the service users. Never commit these files. For optional Kimi fallback, configure a text-only agent with no tools in `~/.config/garlicbot-ai/guide.md`.
+
+Claude receives up to four resized screenshots as image data with tools disabled. Kimi receives only text and a notice that the screenshots could not be inspected. If the worker is unavailable, the bot can offer guides.
 
 </details>
 
