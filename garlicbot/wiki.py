@@ -11,7 +11,7 @@ import math
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 import aiohttp
@@ -32,7 +32,8 @@ FULL_LIMIT = 60_000  # characters, when the whole handbook is given
 class Topic:
     anchor: str
     title: str
-    text: str
+    text: str  # for the AI and the search
+    rich: str = field(default="", compare=False, repr=False)  # with Discord markdown, for the /wiki cards
 
     @property
     def url(self) -> str:
@@ -48,6 +49,20 @@ _lock = asyncio.Lock()
 
 _BLOCKS = {"p", "ul", "ol", "li", "tr", "table", "div", "section", "br", "h2", "h3", "h4", "pre"}
 _IGNORED = {"script", "style", "nav", "svg", "button"}
+# Marks in Topic.rich, one per line: see guides.py.
+ROW, CELL, LIST_END, HEAD = "\ue000", "\ue001", "\ue002", "\ue003"
+_MARKDOWN_RE = re.compile(r"([\\*_~|`\[\]])")
+
+
+def _link(href: str) -> str:
+    """Links that may be shown: https pages and other pages of the wiki."""
+    if match := re.fullmatch(r"#([a-zA-Z0-9_-]+)", href):
+        return "" if match[1] == "contents" else f"{config.WIKI_URL}/{match[1]}/"
+    if match := re.fullmatch(r"([a-zA-Z0-9_-]+)/", href):
+        return f"{config.WIKI_URL}/{match[1]}/"
+    if href.startswith("/") and not href.startswith("//"):
+        href = config.WIKI_URL + href
+    return href if re.fullmatch(r"https://[^\s()<>]+", href) else ""
 
 
 class _HandbookParser(HTMLParser):
@@ -62,6 +77,54 @@ class _HandbookParser(HTMLParser):
         self.ignored = 0
         self.in_nav = 0
         self.in_title = False
+        self.lists: list[list] = []  # [is it numbered, items so far]
+        self.in_code = 0
+        self.link = ""
+        self.in_row = False
+
+    def _rich_start(self, tag, attrs) -> str:
+        if tag in ("ul", "ol"):
+            self.lists.append([tag == "ol", 0])
+        elif tag == "li" and self.lists:
+            self.lists[-1][1] += 1
+            return "\n" + "  " * (len(self.lists) - 1) + (f"{self.lists[-1][1]}. " if self.lists[-1][0] else "- ")
+        elif tag in ("h3", "h4"):
+            return "\n## " if tag == "h3" else "\n### "
+        elif tag == "tr":
+            self.in_row = True
+            return "\n" + ROW
+        elif tag in ("td", "th"):
+            return CELL if tag == "td" else CELL + HEAD
+        elif tag in ("b", "strong"):
+            return "**"
+        elif tag == "code":
+            self.in_code += 1
+            return "`"
+        elif tag == "a" and not self.link:
+            self.link = _link(attrs.get("href") or "")
+            return "[" if self.link else ""
+        if self.in_row:
+            return " / " if tag == "br" else " "
+        return "\n" if tag in ("p", "div", "section", "br", "pre") else ""
+
+    def _rich_end(self, tag) -> str:
+        if tag in ("ul", "ol") and self.lists:
+            self.lists.pop()
+            return "" if self.lists else "\n" + LIST_END + "\n"
+        if tag in ("b", "strong"):
+            return "**"
+        if tag == "code" and self.in_code:
+            self.in_code -= 1
+            return "`"
+        if tag == "a" and self.link:
+            link, self.link = self.link, ""
+            return f"]({link})"
+        if tag == "tr":
+            self.in_row = False
+            return "\n"
+        if self.in_row:
+            return ""  # a row stays on one line
+        return "\n" if tag in ("p", "div", "section", "table", "h3", "h4", "pre") else ""
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -72,7 +135,8 @@ class _HandbookParser(HTMLParser):
         if tag in _IGNORED:
             self.ignored += 1
         if tag == "article":
-            self.current = {"ids": [], "title": "", "text": []}
+            self.current = {"ids": [], "title": "", "text": [], "rich": []}
+            self.lists, self.in_code, self.link, self.in_row = [], 0, "", False
             self.articles.append(self.current)
         if self.current is None or self.ignored:
             return
@@ -81,6 +145,7 @@ class _HandbookParser(HTMLParser):
         if tag == "h2" and not self.current["title"]:
             self.in_title = True
             return
+        self.current["rich"].append(self._rich_start(tag, attrs))
         if tag in _BLOCKS:
             self.current["text"].append("\n")
         if tag == "li":
@@ -95,6 +160,8 @@ class _HandbookParser(HTMLParser):
             self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
+        if self.current is not None and not self.ignored and tag != "article":
+            self.current["rich"].append(self._rich_end(tag))
         if tag == "nav":
             self.in_nav = max(0, self.in_nav - 1)
         if tag in _IGNORED:
@@ -112,7 +179,9 @@ class _HandbookParser(HTMLParser):
         if self.in_title:
             self.current["title"] += data
         else:
-            self.current["text"].append(re.sub(r"\s+", " ", data))
+            data = re.sub(r"\s+", " ", data)
+            self.current["text"].append(data)
+            self.current["rich"].append(data.replace("`", "'") if self.in_code else _MARKDOWN_RE.sub(r"\\\1", data))
 
 
 def parse(html: str) -> tuple[Topic, ...]:
@@ -132,7 +201,7 @@ def parse(html: str) -> tuple[Topic, ...]:
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", anchor) or not title or not text or (title, text) in seen:
             continue
         seen.add((title, text))
-        topics.append(Topic(anchor, title, text))
+        topics.append(Topic(anchor, title, text, "".join(article["rich"])))
     return tuple(topics)
 
 
@@ -166,6 +235,10 @@ async def refresh() -> None:
         _topics = topics
         _next_refresh = time.monotonic() + REFRESH_SECONDS
         log.info("loaded %d wiki topics (%d chars)", len(topics), sum(len(topic.text) for topic in topics))
+
+
+def topics() -> tuple[Topic, ...]:
+    return _topics
 
 
 HOW_MUCH_RE = re.compile(r"\bhow (?:often|many)\b|\blimits?\b|\b(?:per|a|each|every) (?:day|hour|week)\b|\bdaily\b", re.I)
