@@ -7,6 +7,7 @@ import re
 import discord
 from discord import app_commands
 
+from .autoresponse import may_explain_code
 from .gt_diagnostics import CatalogueError, DiagnosticStore, normalize_code
 from .ui import NO_PINGS, Colors, card, escape, reply_card
 
@@ -325,6 +326,8 @@ async def handle_gt_mention(message: discord.Message, bot_user: discord.ClientUs
         return False
 
     code = match.group().upper()
+    if message.guild and not await may_explain_code(message, code):
+        return True
     entry = store.get(code)
     if entry is None:
         await reply_card(message, card(f"{code} - Unknown code", "Double-check the code in the app’s diagnostic report.",

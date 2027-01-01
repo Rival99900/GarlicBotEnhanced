@@ -16,7 +16,7 @@ from . import config
 from .config import log
 from .members import has_priority
 from .status import fetch_status, free_blocks, priority_block, status_card
-from .ui import SEP, WIKI_LINK, Colors, Link, alert_section, card, reply_card
+from .ui import SEP, WIKI_LINK, Colors, Link, alert_section, answer_for, card, reply_card
 
 FILE = Path(os.environ.get("GARLICBOT_AUTORESPONSE_FILE", "~/.garlicbot_autoresponse.json")).expanduser()
 DEFAULTS = {
@@ -92,6 +92,8 @@ _next_variant = 1
 _channel_last = {}
 _card_last = {}
 _intent_last = {}  # (channel, question) -> last answer
+_codes = {}  # (channel, member) -> [(time, error code)]
+CODES_AT_ONCE, CODES_SECONDS = 3, 30
 _context = {}
 _cached_status = None
 _status_lock = asyncio.Lock()
@@ -587,12 +589,29 @@ async def respond(message, text):
     return True
 
 
-async def point_up(message):
+async def point_up(message, emoji="👆"):
     """The answer is just above: a 👆 instead of the same card again."""
     try:
-        await message.add_reaction("👆")
+        await message.add_reaction(emoji)
     except discord.HTTPException as exc:
-        log.warning("could not react with 👆: %s", exc)
+        log.warning("could not react with %s: %s", emoji, exc)
+
+
+async def may_explain_code(message, code) -> bool:
+    """Error codes: the same one once, and a few different ones in a row. More gets a reaction, not a card."""
+    now = time.monotonic()
+    code = (code, *(user.id for user in answer_for.get()[0]))  # the same code for somebody else is a new answer
+    for key in [key for key, seen in _codes.items() if now - seen[-1][0] >= CODES_SECONDS]:
+        del _codes[key]
+    seen = [(when, old) for when, old in _codes.get((message.channel.id, message.author.id), ()) if now - when < CODES_SECONDS]
+    if any(old == code for _, old in seen):
+        await point_up(message)
+        return False
+    if len(seen) >= CODES_AT_ONCE:
+        await point_up(message, "⏳")
+        return False
+    _codes[(message.channel.id, message.author.id)] = [*seen, (now, code)]
+    return True
 
 
 async def send_once(message, view, kind, settings, now):

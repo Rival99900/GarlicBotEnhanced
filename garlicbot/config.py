@@ -52,6 +52,11 @@ AI_DEADLINE = _env_int("GARLICBOT_AI_DEADLINE", 150)  # seconds for all provider
 LOG_CHANNEL_NAME = "mod-log"
 HELP_CHANNEL = os.environ.get("GARLICBOT_HELP_CHANNEL", "issues-and-help")  # tickets start here, when it exists
 FEEDBACK_CHANNEL = os.environ.get("GARLICBOT_FEEDBACK_CHANNEL", "ai-logs")  # answers marked with a red X
+SAVES_CHANNEL = os.environ.get("GARLICBOT_SAVES_CHANNEL", "saves")  # the only channel for /savedb, emojis in its name are fine
+# Who may show a /wiki guide to others: members with a role whose name contains one of these, or with this ID.
+# Administrators and Admin and Mod roles always can (members.py).
+HELPER_ROLES = frozenset(
+    part.strip().casefold() for part in os.environ.get("GARLICBOT_HELPER_ROLES", "helper,developer,tester").split(",") if part.strip())
 SUMMARY_CHANNELS = [HELP_CHANNEL, "testing", "general", "saves"]
 WELCOME_CHANNEL_ID = _env_int("GARLICBOT_WELCOME_CHANNEL_ID", 1576283430902173736)
 MODDED_OUTFITS_CHANNEL_ID = _env_int("GARLICBOT_MODDED_OUTFITS_CHANNEL_ID", 1576773753671655454)
@@ -87,6 +92,9 @@ SUPPORT_URL = f"{SITE_URL}/about#help"
 PRIORITY_URL = "https://garlicsaves.com/plans/priority"
 ERROR_LOOKUP_URL = f"{SITE_URL}/tools/error-lookup"
 ERROR_SEARCH_API = f"{SITE_URL}/tools/api/error-search"
+TITLE_SEARCH_API = f"{SITE_URL}/tools/api/title-search"
+SAVEDB_URL = f"{SITE_URL}/savedb"
+SAVEDB_API = f"{SITE_URL}/api/v1/savedb"
 WIKI_URL = "https://wiki.garlicsaves.com"
 WIKI_HANDBOOK_URL = f"{WIKI_URL}/handbook.html"
 RELEASES_URL = "https://github.com/earthonion/GarlicTransfer/releases/latest"

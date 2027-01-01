@@ -26,11 +26,13 @@ from . import (
     emoji_import,
     feedback,
     free_save,
+    guides,
     moderation,
     outage,
     playstation_errors,
     queue_alerts,
     queue_monitor,
+    savedb,
     spam,
     support,
     tickets,
@@ -38,7 +40,7 @@ from . import (
 from .answers import answer_cards, bot_card
 from .config import log
 from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
-from .members import has_priority, has_roles, is_staff
+from .members import has_priority, has_roles, is_staff, may_show_guides
 from .status import closed_message, save_closed_message, status_card
 from .ui import Colors, Link, answer_for, card, message_text, reply_card, send_card, with_footer
 
@@ -51,8 +53,11 @@ gt_diagnostics = register_gt_diagnostics(bot)
 autoresponse.register(bot)
 emoji_import.register(bot)
 free_save.register(bot)
+savedb.register(bot)
+guides.register(bot, gt_diagnostics)
 
 _mention_cooldowns: dict[int, float] = {}
+_cooldown_told: dict[int, float] = {}  # member -> the cooldown they were already told about
 _answered_mentions: dict[int, float] = {}
 _asked_what: dict[int, float] = {}
 _background: set[asyncio.Task] = set()
@@ -79,6 +84,7 @@ def run_in_background(coroutine) -> asyncio.Task:
 @bot.tree.command(name="priority", description="Get the GarlicSaves Priority link")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+@app_commands.checks.cooldown(2, 20)
 async def priority_command(interaction: discord.Interaction):
     await interaction.response.send_message(view=with_footer(support.priority_card()), allowed_mentions=discord.AllowedMentions.none())
 
@@ -109,9 +115,11 @@ async def queue_message_command(interaction: discord.Interaction, message: str |
 async def help_command(interaction: discord.Interaction):
     await interaction.response.send_message(view=with_footer(card(
         "GarlicBot - Help",
+        "`/wiki` guides and error messages of the wiki\n"
         "`/priority` Priority plans and link\n"
         "`/error` meaning of a PlayStation or GarlicTransfer code\n"
         + ("`/free-save` private save jobs, in my DMs\n" if free_save.ENABLED else "")
+        + (f"`/savedb` search community saves, in the {config.SAVES_CHANNEL} channel\n" if bot.tree.get_command("savedb") else "")
         + "`/addemoji` add up to 50 emojis (needs Create Expressions)",
         "Mention me with a question for anything else, in your language. "
         "Mention me with `queue` for the live queue.\n"
@@ -123,20 +131,25 @@ async def help_command(interaction: discord.Interaction):
 @bot.tree.command(name="error", description="Look up a PlayStation or GarlicTransfer error code")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def error_command(interaction: discord.Interaction, code: str):
-    code = code.strip().upper()
-    if GT_ERROR_RE.fullmatch(code):
-        entry = gt_diagnostics.get(code)
-        view = response_view(entry) if entry else card("Unknown GarlicTransfer code", "Check the exact diagnostic code.", color=Colors.MUTED)
-        await interaction.response.send_message(view=with_footer(view), allowed_mentions=discord.AllowedMentions.none())
+@app_commands.checks.cooldown(3, 20)
+@app_commands.describe(code="Start typing, for example CE-107, and pick the code from the list")
+@app_commands.autocomplete(code=guides.suggest_codes)
+async def error_command(interaction: discord.Interaction, code: app_commands.Range[str, 1, 100]):
+    code = guides.exact_code(code)
+    if not code:
+        await _tell(interaction, card("Not an error code", "Enter the exact code, such as `CE-108255-1` or `GT-AUTH-001`.", color=Colors.WARN))
         return
-    found = playstation_errors.find_code(code)
-    if not found or found.upper() != code:
-        await interaction.response.send_message("Enter an exact error code, such as CE-108255-1 or GT-AUTH-001.", ephemeral=True)
+    task = asyncio.create_task(guides.make(
+        f"e:{code}", helper=interaction.guild is not None and may_show_guides(interaction.user), seconds=10, powered=False))
+    await asyncio.wait({task}, timeout=1.5)
+    # Only the member sees it. Helpers have buttons to send it to the chat.
+    if task.done():
+        view, files = task.result()
+        await interaction.response.send_message(view=view, files=files, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
         return
-    await interaction.response.defer(thinking=True)
-    await interaction.followup.send(view=with_footer(await playstation_errors.error_reply(found)),
-                                    allowed_mentions=discord.AllowedMentions.none())
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    view, files = await task
+    await interaction.followup.send(view=view, files=files, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def _private_cards(message: discord.Message, asker) -> list:
@@ -245,6 +258,7 @@ async def on_ready():
         feedback_cleanup.start()
     if not queue_alert_check.is_running():
         queue_alert_check.start()
+    run_in_background(chat.wiki.refresh())  # so /wiki can answer at once
 
 
 @bot.event
@@ -354,6 +368,8 @@ async def on_interaction(interaction: discord.Interaction):
     # Slash commands and the other buttons are handled by discord.py itself.
     if queue_alerts.is_alert_button(interaction):
         await queue_alerts.button_pressed(interaction)
+    elif guides.is_wiki_button(interaction):
+        await guides.pressed(interaction)
     elif interaction.type == discord.InteractionType.component and (interaction.data or {}).get("custom_id") == chat.RETRY_ID:
         await _retry_pressed(interaction)
 
@@ -450,14 +466,12 @@ async def _canned_answer(message: discord.Message, text: str) -> bool:
     if code and re.search(r"\b(?:how|fix|help|what|why|getting|keeps? showing)\b", text, re.I):
         settings = autoresponse.load()
         if settings["enabled"] and autoresponse.channel_allowed(message, settings):
-            now = time.monotonic()
-            key = (message.channel.id, message.author.id, "error:" + playstation_errors.normalize_code(code))
-            if now - autoresponse._last.get(key, float("-inf")) >= settings["cooldown"]:
-                autoresponse._last[key] = now
+            if await autoresponse.may_explain_code(message, playstation_errors.normalize_code(code)):
                 await reply_card(message, await playstation_errors.error_reply(code))
             return True
     if support.priority_role_question(text):
-        await reply_card(message, support.priority_role_card(has_priority(message.author)))
+        await autoresponse.send_once(message, support.priority_role_card(has_priority(message.author)),
+                                     f"priority_role:{message.author.id}", autoresponse.load(), time.monotonic())
         return True
     if await autoresponse.respond(message, text):
         return True
@@ -599,10 +613,15 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
     is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
     if not is_modlog:
         now = time.time()
-        wait = config.MENTION_COOLDOWN - (now - _mention_cooldowns.get(message.author.id, 0))
+        started = _mention_cooldowns.get(message.author.id, 0)
+        wait = config.MENTION_COOLDOWN - (now - started)
         if wait > 0:
-            await reply_card(message, bot_card(f"Try again in {int(wait) + 1} seconds.", footer=None),
-                             mention_author=False)
+            if _cooldown_told.get(message.author.id) != started:  # once, or one member could fill the chat
+                if len(_cooldown_told) > 1000:
+                    _cooldown_told.clear()
+                _cooldown_told[message.author.id] = started
+                await reply_card(message, bot_card(f"Try again in {int(wait) + 1} seconds.", footer=None),
+                                 mention_author=False, delete_after=wait + 1)  # gone when they can ask again
             return True
         _mention_cooldowns[message.author.id] = now
     if support.latest_release_requested(clean):
