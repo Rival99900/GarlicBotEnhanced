@@ -14,12 +14,14 @@ class GuideReplyTests(unittest.IsolatedAsyncioTestCase):
         user = bot_user()
         first = message("<@222> how to pair my PS5", user=user)
         second = message("<@222> hello again", user=user)
-        first.id, second.id = 101, 102
+        third = message("<@222> hello??", user=user)
+        first.id, second.id, third.id = 101, 102, 103
         tasks = []
         with tempfile.TemporaryDirectory() as tmp, \
             patch.dict("os.environ", {"GARLICBOT_AI_CLAIMS_FILE": str(Path(tmp) / "claims.sqlite3")}), \
             patch.object(bot.bot._connection, "user", user), \
             patch.object(bot, "_answered_mentions", {}), patch.object(bot, "_mention_cooldowns", {}), \
+            patch.object(bot, "_cooldown_told", {}), \
             patch.object(bot, "run_in_background", tasks.append), patch.object(config, "GUIDE_ONLY", True), \
             patch.object(wiki, "refresh", AsyncMock()), \
             patch.object(wiki, "_topics", (wiki.Topic("pair", "Pair my PS5", "Pair your console"),)), \
@@ -27,9 +29,12 @@ class GuideReplyTests(unittest.IsolatedAsyncioTestCase):
             await bot._answer_mention(first, first.content)
             await asyncio.gather(*tasks)
             await bot._answer_mention(second, second.content)
+            self.assertTrue(await bot._answer_mention(third, third.content))
             await bot._answer_mention(first, first.content)
             provider.assert_not_awaited()
             first.reply.assert_awaited_once()
             second.reply.assert_awaited_once()
+            self.assertLessEqual(second.reply.await_args.kwargs["delete_after"], config.MENTION_COOLDOWN + 1)
+            third.reply.assert_not_awaited()  # told once is enough
             self.assertIn("Pair my PS5", view_text(sent_view(first.reply)))
             self.assertIn("Try again in", view_text(sent_view(second.reply)))

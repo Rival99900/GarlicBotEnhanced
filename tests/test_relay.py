@@ -46,9 +46,22 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(content[0]["source"]["data"], request["images"][0])
             self.assertEqual(content[1]["text"], "Read this")
 
+    async def test_gemini_answers_when_the_worker_is_down(self):
+        with (
+            patch.dict("os.environ", {"GARLICBOT_AI_RELAY": "1", "GEMINI_API_KEY": "test"}),
+            patch.object(ai, "relay_call", AsyncMock(return_value=None)) as worker,
+            patch.object(ai, "gemini_call", AsyncMock(return_value="ok")) as gemini,
+            patch.object(ai, "provider_health", {}),
+            patch.object(ai.config, "GUIDE_ONLY", False),
+        ):
+            self.assertEqual(await ai.ask("read it", image_paths=["test.jpg"]), "ok")
+        worker.assert_awaited_once()
+        self.assertEqual(gemini.await_args.args[0], "read it")
+        self.assertEqual(gemini.await_args.args[3], ["test.jpg"])
+
     async def test_kimi_gets_text_only_after_vision_failure(self):
         with (
-            patch.dict("os.environ", {"GARLICBOT_AI_RELAY": "1"}),
+            patch.dict("os.environ", {"GARLICBOT_AI_RELAY": "1", "GEMINI_API_KEY": ""}),
             patch.object(ai, "relay_call", side_effect=[None, "ok"]) as call,
             patch.object(ai, "provider_health", {}),
             patch.object(ai.config, "GUIDE_ONLY", False),

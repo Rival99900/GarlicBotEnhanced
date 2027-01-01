@@ -187,6 +187,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
             (autoresponse, "_channel_last", {}),
             (autoresponse, "_card_last", {}),
             (autoresponse, "_intent_last", {}),
+            (autoresponse, "_codes", {}),
             (autoresponse, "_context", {}),
             (autoresponse, "_cached_status", None),
             (autoresponse, "_last", {}),
@@ -236,6 +237,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
     async def test_priority_role_question_gets_linking_help(self):
         for text in ("how do i get prio role ?", "how to get priority role", "priority role"):
             with self.subTest(text=text):
+                autoresponse._card_last.clear()
                 message = await self.ask(text)
                 result = view_text(sent_view(message.reply))
                 self.assertIn("Link Discord", result)
@@ -274,7 +276,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
                 for text, reference in (("<@222> help <@77> with CE-120064-3", None), ("<@222> help tyson fix CE-120064-3", None),
                                         ("<@222> help him with CE-120064-3", replied), ("<@222> help <@77>, his ps5 not found", None)):
                     with self.subTest(text=text, staff=staff), patch.object(garlicbot, "is_staff", lambda user, value=staff: value):
-                        for state in (autoresponse._last, autoresponse._card_last, garlicbot._mention_cooldowns):
+                        for state in (autoresponse._last, autoresponse._card_last, autoresponse._codes, garlicbot._mention_cooldowns):
                             state.clear()
                         self.message_id += 1
                         message = fake_message(text, user=self.user, reference=reference,
@@ -288,6 +290,7 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(sent_view(message.channel.send).children[0].content, "<@77>")
                         self.assertEqual(message.channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
                                          {"parse": [], "users": [77] if staff else []})
+            autoresponse._codes.clear()
             message = await self.ask("<@222> what is CE-120064-3", mention=True)  # the next question is for the asker again
             self.assertTrue(message.reply.await_args.kwargs["mention_author"])
             message.channel.send.assert_not_awaited()

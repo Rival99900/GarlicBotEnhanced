@@ -11,8 +11,8 @@ from discord.ext import commands
 
 from fakes import bot_user, sent_view
 from fakes import message as fake_message
+from garlicbot import autoresponse, chat, playstation_errors, tickets
 from garlicbot import bot as garlicbot
-from garlicbot import chat, playstation_errors, tickets
 from garlicbot.gt_diagnostics import DiagnosticStore
 from garlicbot.gt_discord import ErrorEditor, register_gt_diagnostics, response_text
 from garlicbot.ui import view_color, view_links, view_text
@@ -55,6 +55,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             (tickets, "follow_ticket", AsyncMock(return_value=False)),
             (tickets, "open_ticket", AsyncMock(return_value=False)),
             (garlicbot, "_mention_cooldowns", {}),
+            (autoresponse, "_codes", {}),
+            (autoresponse, "CODES_AT_ONCE", 1000),  # these tests send every code; see test_flood
             (chat, "reply", AsyncMock()),
         ):
             replacement = patch.object(target, name, value)
