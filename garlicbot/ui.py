@@ -30,7 +30,7 @@ LOG_FOOTER = "-# 🧄 GarlicBot"
 AI_LOG_FOOTER = "-# 🧄 GarlicBot AI"  # staff cards need no wiki link
 AI_FOOTER = f"-# 🧄 GarlicBot AI · [Wiki]({config.WIKI_URL})"
 FOOTER = f"-# 🧄 GarlicBot · [Wiki]({config.WIKI_URL})"  # on cards that are not written by the AI
-FOOTER_RE = re.compile(r"-# 🧄 GarlicBot(?: AI)?(?: · \[Wiki\]\([^)]*\))?")
+FOOTER_RE = re.compile(r"-# 🧄 GarlicBot(?: AI)?(?: · (?:Powered by the )?\[Wiki\]\([^)]*\))?")
 
 
 class Colors:

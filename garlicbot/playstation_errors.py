@@ -28,11 +28,25 @@ ERROR_CODE_RE = re.compile(
 )
 
 QUEUE_BACKED_UP = "NW-102254-4"
+BACKED_UP = (
+    "GarlicSaves is backed up",
+    "Check the live service status and your [Account](https://garlicsaves.com/account) for PPR availability.",
+    "Free PPR has a separate allowance from the free save queue. If you reached your limit, wait for the time shown in Account.",
+)
 SEARCH_TIMEOUT = 6
 CACHE_SECONDS = 3600
 CACHE_SIZE = 512
 MISSING_SCE = "description not found"
 _cache: dict[str, tuple[float, list[dict]]] = {}
+# Suggestions while somebody types a code. "ps5" is not the start of one.
+CODE_START_RE = re.compile(r"(ce|np|nw)|(?!ps\d)([a-z]{2})-?(\d{1,6})(-\d?)?|0x[0-9a-f]{0,8}|sce_\w*|\d{4,6}(?:-\d?)?", re.I)
+SUGGEST_SECONDS = 1.5  # Discord waits three seconds
+SUGGEST_AT_ONCE = 4
+_suggested: dict[str, tuple[float, list[tuple[str, str]]]] = {}
+_suggesting: set[str] = set()
+SUGGEST_PER_MINUTE = 60  # requests for everybody together
+_suggest_times: list[float] = []
+_suggest_pause = 0.0
 
 # What the PS5 shows for codes people often bring to the server.
 HINTS = {
@@ -153,6 +167,59 @@ async def remote_search(code: str, limit: int = 5) -> list[dict] | None:
     return results
 
 
+def code_start(text: str) -> str:
+    """The start of a code as the site writes it: "ce107" is "CE-107". Empty when it is something else."""
+    match = CODE_START_RE.fullmatch(text.strip())
+    if not match:
+        return ""
+    if match[1]:
+        return match[1].upper() + "-"
+    if match[2]:
+        return f"{match[2].upper()}-{match[3]}{match[4] or ''}"
+    return normalize_code(match[0])
+
+
+async def suggestions(start: str) -> list[tuple[str, str]]:
+    """(code, meaning) of the codes that start with this, from GarlicSaves. Empty when it is slow or busy."""
+    global _suggest_pause
+    now = time.monotonic()
+    known = _suggested.get(start)
+    if known and now - known[0] < CACHE_SECONDS:
+        return known[1]
+    _suggest_times[:] = [when for when in _suggest_times if now - when < 60]
+    if start in _suggesting or len(_suggesting) >= SUGGEST_AT_ONCE or len(_suggest_times) >= SUGGEST_PER_MINUTE or now < _suggest_pause:
+        return []
+    _suggest_times.append(now)
+    _suggesting.add(start)
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(config.ERROR_SEARCH_API, params={"q": start},
+                                   timeout=aiohttp.ClientTimeout(total=SUGGEST_SECONDS)) as response:
+                if response.status != 200:
+                    raise ValueError(f"HTTP {response.status}")
+                payload = await response.json(content_type=None)
+    except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as exc:
+        log.warning("no suggestions for error codes: %s", exc or type(exc).__name__)
+        _suggest_pause = now + 30
+        return []
+    finally:
+        _suggesting.discard(start)
+    rows = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    found: dict[str, str] = {}
+    for item in (_clean(row) for row in rows if isinstance(row, dict)):
+        for code in (item["code"], item["hex"], item["sce"]):
+            # Digits alone are the middle of a code.
+            if ERROR_CODE_RE.fullmatch(code) and (code.upper().startswith(start.upper()) or (start[0].isdigit() and start[:2] != "0x" and start in code)):
+                found.setdefault(normalize_code(code), item["desc"] or (_sce_label(item["sce"]) if item["sce"] else ""))
+                break
+    if len(_suggested) >= CACHE_SIZE:
+        del _suggested[next(iter(_suggested))]
+    _suggested[start] = (now, sorted(found.items())[:25])
+    return _suggested[start][1]
+
+
 async def search(code: str) -> tuple[list[dict], str]:
     """(results, source): source is "garlicsaves", "local" or "offline"."""
     remote = await remote_search(code)
@@ -199,9 +266,8 @@ def error_card(code: str, results: list[dict] | None = None, source: str = "garl
 
     if normalized == QUEUE_BACKED_UP:
         return card(
-            f"{normalized} · GarlicSaves is backed up",
-            "Check the live service status and your [Account](https://garlicsaves.com/account) for PPR availability.",
-            "Free PPR has a separate allowance from the free save queue. If you reached your limit, wait for the time shown in Account.",
+            f"{normalized} · {BACKED_UP[0]}",
+            *BACKED_UP[1:],
             color=Colors.WARN,
             links=[Link("Get Priority", config.PRIORITY_URL, "⚡"), Link("Live queue", config.STATS_PAGE_URL, "📊")],
         )

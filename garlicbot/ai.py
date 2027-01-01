@@ -376,14 +376,16 @@ async def relay_call(provider, prompt, system_prompt, image_paths=None):
 async def _provider_chain(prompt, system_prompt, image_paths, allow_ollama, allow_kimi, lane):
     deadline = time.monotonic() + AI_DEADLINE
     no_images = prompt + NO_IMAGES_NOTE if image_paths else prompt
+    gemini = [("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95)
+              for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL))]
     if os.environ.get("GARLICBOT_AI_RELAY") == "1":
         providers = [("Claude", lambda: relay_call("claude", prompt, system_prompt, image_paths), 75)]
+        if os.environ.get("GEMINI_API_KEY", "").strip():  # does not need the worker, so it also covers an outage of it
+            providers += gemini
         if allow_kimi:
             providers.append(("Kimi", lambda: relay_call("kimi", no_images, system_prompt), 75))
     else:
-        providers = [("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95)]
-        for model in dict.fromkeys((GEMINI_MODEL, GEMINI_FALLBACK_MODEL)):
-            providers.append(("Gemini " + model, lambda model=model: gemini_call(prompt, system_prompt, model, image_paths), 95))
+        providers = [("Claude", lambda: claude_cli_call(prompt, system_prompt, image_paths), 95), *gemini]
         if allow_kimi:
             providers.append(("Kimi", lambda: kimi_cli_call(no_images, system_prompt), 125))
         if allow_ollama:
