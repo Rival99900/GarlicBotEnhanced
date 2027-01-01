@@ -32,9 +32,11 @@ Turn on the **Message Content** and **Server Members** intents in the Discord de
 |---|---|---|---|
 | `/help` | anywhere | everyone | Lists the public commands |
 | `/priority` | anywhere | everyone | Priority plans and link |
-| `/error` | anywhere | everyone | Meaning of a `CE-`, `NW-`, `0x80…`, `SCE_…` or `GT-…` code |
+| `/error` | anywhere | everyone | Meaning of a `CE-`, `NW-`, `0x80…`, `SCE_…` or `GT-…` code, with a list while typing. Private, helpers can send it to the chat |
 | `/addemoji` | server | Create Expressions | Adds up to 50 emojis at once |
 | `/free-save` | DM | everyone | Private save jobs, off by default |
+| `/wiki` | server, DM | everyone | Wiki guides and error messages as pictures |
+| `/savedb` | saves channel | everyone | Community saves for a game, off without a GarlicSaves key |
 | `/manage`, `/cards`, `/autoresponse` | DM | owner, editors | Edit cards, triggers and access |
 | `/queue_message` | DM | owner, editors | Text shown when the free queue is closed |
 | `/gt_errors` | DM | owner, editors | Edit GarlicTransfer iOS error messages |
@@ -88,6 +90,22 @@ Decrypt, encrypt, resign and reregion in the bot's DMs: one job at a time, five 
 
 It stays off until `GARLICBOT_FREE_SAVE=1` and a GarlicSaves key are set. See [`poc/71-free-save.conf`](poc/71-free-save.conf).
 
+### 📖 `/wiki`
+
+Shows the pages of the [wiki](https://wiki.garlicsaves.com) as pictures inside a card, with buttons for the steps, the next screen and when something went wrong. It finds guides by name, problem, pasted error message or error code (also a part of it, from the GarlicSaves lookup), while typing and with the Search button of the menu. Error codes get a picture too, with the advice from the wiki and the GarlicSaves lookup. Every link in a picture also has a button: other guides open in the card, with Go back to where the member was. Error codes get the guide that solves them. The steps come from the wiki itself, so they change with it. The bot draws the pictures itself with Pillow (`pictures.py`), without a browser. When that fails the card has the text instead.
+
+Cards are private. Only administrators and roles with Admin, Mod, Helper, Developer or Tester in the name (`GARLICBOT_HELPER_ROLES`) can show a guide to one member or to the channel (with buttons on their card that others don't have), and only where they can write. Limits: one card every 10 seconds per helper, three per minute in a channel, and no second card for the same member or with the same guide within two minutes. A card for one member can only be used by that member. That card stays as it is: its buttons open a private copy for whoever presses them, which closes again with Go back. They keep working after a restart.
+
+### 💾 `/savedb`
+
+Searches the community saves of [Save DB](https://garlicsaves.com/savedb) by name or title ID, with suggestions while typing. Short names and numbers work: `gta 6`, `rdr2`, `bo3`, `spiderman 2` (`games.py` has the list). Without a match it tries typos, the same series and the other console, and only the member who searched sees those. Five saves per page, the best score first, each with a link to the site. Nothing is downloaded or posted as a file.
+
+It only works in the channel of `GARLICBOT_SAVES_CHANNEL` and its threads. Emojis in the channel name don't matter, so `💾・saves` is `saves`. It uses the key of `/free-save`, but `GARLICBOT_FREE_SAVE` can stay off. Without a key the command doesn't exist.
+
+The first two searches of a member in two minutes are for everyone, up to six in the channel. More, repeated searches and searches without a result are only shown to the member who searched. At most four requests go to GarlicSaves at once, and answers are kept for 10 minutes.
+
+To get a key, run `python -m garlicbot.login` as the user of the bot, sign in on the page that opens and approve the installation. The key is saved in `GARLICBOT_FREE_SAVE_KEY_FILE`.
+
 ### 🎫 Tickets
 
 A member without a role who writes in the help channel (`GARLICBOT_HELP_CHANNEL`) gets a ticket thread with a category menu and a **Close ticket** button. A number, a category name or `!close` works too. Inactive tickets are archived after 24 hours (queue questions) or 48 hours.
@@ -101,6 +119,12 @@ When five members have the same problem within 15 minutes, the mod-log gets one 
 ### 🔁 Repeated messages
 
 The same message four times within a minute, in one or several channels, is reported in the mod-log and the bot stops answering it. `GARLICBOT_SPAM_ACTION=mute` also deletes the copies and mutes the member for 5 minutes. Staff and members with a role are not checked.
+
+### 🚦 Limits
+
+- Mentions: one question every 30 seconds per member. Asking sooner gets one "Try again" note that deletes itself.
+- Queue and Priority cards: one of a kind per channel in a minute, then a 👆.
+- Error codes: three different ones per member in 30 seconds, then a ⏳. The same code again gets a 👆.
 
 ### 🧯 Error codes
 
@@ -138,7 +162,7 @@ Run `python -m garlicbot.relay` on a dedicated worker with Claude CLI configured
 
 Configure the same randomly generated secret in a private file on each host. The bot defaults to `/etc/garlicbot-ai/token` and the worker to `~/.config/garlicbot-ai/token`. Restrict access to the service users. Never commit these files. For optional Kimi fallback, configure a text-only agent with no tools in `~/.config/garlicbot-ai/guide.md`.
 
-Claude receives up to four resized screenshots as image data with tools disabled. Kimi receives only text and a notice that the screenshots could not be inspected. If the worker is unavailable, the bot can offer guides.
+Claude receives up to four resized screenshots as image data with tools disabled. Kimi receives only text and a notice that the screenshots could not be inspected. With `GEMINI_API_KEY` set on the bot, Gemini is tried after Claude, directly from the bot and with the screenshots. If the worker is unavailable, the bot can offer guides.
 
 </details>
 
@@ -148,6 +172,8 @@ Claude receives up to four resized screenshots as image data with tools disabled
 | Variable | Default | |
 |---|---|---|
 | `GARLICBOT_HELP_CHANNEL` | `issues-and-help` | Where tickets start. Without this channel there are no tickets |
+| `GARLICBOT_HELPER_ROLES` | `helper,developer,tester` | Who can show a `/wiki` guide to others, besides administrators, `Admin` and `Mod`: roles with this in the name, or role IDs |
+| `GARLICBOT_SAVES_CHANNEL` | `saves` | The only channel where `/savedb` works |
 | `GARLICBOT_WELCOME_CHANNEL_ID` | GarlicSaves channel | Welcome messages |
 | `GARLICBOT_MODDED_OUTFITS_CHANNEL_ID` | GarlicSaves forum | Posts need a screenshot |
 | `GARLICBOT_MOD_REQUEST_BOTS` | none | Bot IDs allowed to ask for a mute |
@@ -227,6 +253,10 @@ garlicbot/
   support.py             fixed answers
   emoji_import.py        /addemoji
   free_save.py           /free-save
+  guides.py  pictures.py /wiki cards and their pictures
+  fonts/                 Inter and Bricolage Grotesque (SIL Open Font License)
+  savedb.py  games.py    /savedb and the short names of games
+  login.py               gets the GarlicSaves key
   outage.py              same problem reported by many members
   moderation.py  spam.py  members.py  tickets.py
   playstation_errors.py  gt_diagnostics.py  gt_discord.py
