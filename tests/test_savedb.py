@@ -60,6 +60,10 @@ class Session:
         return Response(self.status, {"entries": self.saves.get(params["title_id"], []), "has_next": False})
 
 
+def labels(view):
+    return [item.label for item in view.walk_children() if isinstance(item, discord.ui.Button)]
+
+
 def interaction(name="💾・saves", user_id=111, **extra):
     saves = channel("💾・saves", mention="<#10>")
     extra.setdefault("get_partial_message", lambda number: SimpleNamespace(id=number, edit=AsyncMock()))
@@ -112,10 +116,10 @@ class SaveDbTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_name_finds_the_saves_of_every_region(self):
         event = await self.run_command("GTA 5")
         text = sent_text(answer(event))
-        self.assertIn("**2** community saves", text)
+        self.assertIn("2 community saves", text)
         self.assertLess(text.index("Max money"), text.index("Story completed"))  # best score first
-        self.assertIn(f"{config.SAVEDB_URL}/2", text)
-        self.assertIn("PS4 · EU · `CUSA00001` · 👍 9", text)
+        self.assertIn(f"{config.SAVEDB_URL}/2", view_links(sent_view(answer(event))))
+        self.assertIn("PS4 · EU · `CUSA00001` · 👍\u00a09", text)
         self.assertEqual([call[2] for call in self.site.calls][0], None)  # no key for the public title search
 
     async def test_platform_and_title_id(self):
@@ -166,7 +170,7 @@ class SaveDbTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(savedb, "FAST_SECONDS", 0):
             event = await self.run_command("gta 5")
             self.assertFalse(event.response.defer.await_args.kwargs["ephemeral"])
-            self.assertIn("**2** community saves", sent_text(event.followup.send))
+            self.assertIn("2 community saves", sent_text(event.followup.send))
             event = await self.run_command("zzzz")
         event.delete_original_response.assert_awaited_once()
         self.assertTrue(event.followup.send.await_args.kwargs["ephemeral"])
@@ -215,7 +219,7 @@ class SaveDbTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(private(await self.run_command("gta 5")))
         again = await self.run_command("GTA V", user_id=2)  # the same search is already above
         self.assertTrue(private(again))
-        self.assertIn("**2** community saves", sent_text(answer(again)))  # they still get the answer
+        self.assertIn("2 community saves", sent_text(answer(again)))  # they still get the answer
         self.assertFalse(private(await self.run_command("ppsa00001")))
         self.assertTrue(private(await self.run_command("cusa00001")))  # the third one of this member
         for user in range(10, 20):
@@ -246,7 +250,8 @@ class SaveDbTests(unittest.IsolatedAsyncioTestCase):
         self.site.saves = {"PPSA00001": [entry(number, "PPSA00001", f"Save {number}.") for number in range(1, 13)]}
         event = await self.run_command("gta 5")
         view = sent_view(answer(event))
-        self.assertIn("page 1 of 3", view_text(view))
+        self.assertIn("Page 1 of 3", labels(view))
+        self.assertLessEqual(view.total_children_count, 40)
         self.assertIn("Save 12.", view_text(view))
         other = interaction(user_id=5)
         await view._turn(1)(other)
@@ -254,7 +259,7 @@ class SaveDbTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view.page, 0)
         for _ in range(4):
             await view._turn(1)(event)
-        self.assertIn("page 3 of 3", view_text(view))
+        self.assertIn("Page 3 of 3", labels(view))
         self.assertLess(len(view_text(view)), 4000)
         self.assertEqual(view_text(view).count("GarlicBot"), 1)
         self.assertIn(config.SAVEDB_URL, view_links(view))

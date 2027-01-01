@@ -12,6 +12,18 @@ from pathlib import Path
 BASE = Path.home() / ".config" / "garlicbot-ai"
 SLOTS = asyncio.Semaphore(2)
 
+
+
+def shorten(text: str, limit: int) -> str:
+    """Cut the middle, in bytes: the start holds the background, the end holds the question."""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    start = limit // 3
+    return "\n[...]\n".join(part.decode("utf-8", errors="ignore")
+                            for part in (data[:start], data[-(limit - start - 7):]))
+
+
 async def answer(data):
     provider = data["provider"]
     prompt = data["prompt"]
@@ -40,7 +52,7 @@ async def answer(data):
     elif provider == "kimi":
         args = [os.getenv("KIMI_BIN", "kimi"), "--agent-file", str(BASE / "guide.md"),
                 "-m", "kimi-code/kimi-for-coding-highspeed", "-p",
-                (system[:55000] + "\n\nQuestion:\n" + prompt[:14000])[:69000]]
+                (system[:55000] + "\n\nQuestion:\n" + shorten(prompt, 14000))]
     else:
         raise ValueError
     with tempfile.TemporaryDirectory() as work:

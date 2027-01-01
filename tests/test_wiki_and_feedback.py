@@ -108,7 +108,7 @@ class ReplyContextTests(unittest.IsolatedAsyncioTestCase):
         message.id = 7001
         with patch("garlicbot.ai.ask", AsyncMock(return_value="Sure")) as provider:
             await chat.reply(message, "elaborate", bot_user())
-        self.assertIn("reply to this one, from cletus:\nstuck on step 1/3", provider.await_args.args[0])
+        self.assertIn('<replied_to from="cletus">\nstuck on step 1/3\n</replied_to>', provider.await_args.args[0])
         self.assertEqual(len(provider.await_args.kwargs["image_paths"]), 1)
         reactions = [call.args[0] for call in message.reply.return_value.add_reaction.await_args_list]
         self.assertEqual(reactions, [feedback.GOOD, feedback.BAD])

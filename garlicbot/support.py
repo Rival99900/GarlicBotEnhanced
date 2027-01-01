@@ -77,6 +77,16 @@ get got now then than some any out up down please thanks hey they them she he hi
 """.split())
 
 
+GREETING_RE = re.compile(
+    r"(?:hey+|hi+|hello+|yo+|sup|hiya|heya|howdy|what'?s up|good (?:morning|afternoon|evening))"
+    r"(?:[\s,]+(?:there|again|garlic|garlic ?bot|bot|buddy|man|bro|dude|mate|friend|my|all|everyone))*[\s!.?~)(:,👋🧄😄🙂😊]*", re.I)
+
+
+def greeting(text: str) -> bool:
+    """Nothing but an English hello. In another language the AI says hello back."""
+    return bool(GREETING_RE.fullmatch(without_mentions(text)))
+
+
 def maybe_not_english(text: str) -> bool:
     """A sentence without a single everyday English word, in any language or script."""
     words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", without_mentions(text).lower().replace("’", "'"))
@@ -101,10 +111,10 @@ def queue_question(text: str) -> bool:
 
 
 def what_do_you_need(has_priority: bool) -> str:
-    """For a mention that does not say what the member wants."""
-    hello = "Hey, you've got Priority 👑" if has_priority else "Hey!"
-    return (f"{hello} What do you need help with? Tell me what you're trying to do, and add the error code "
-            "or a screenshot if you have one.")
+    """For a hello, or a mention that does not say what the member wants."""
+    hello = "Hey, you've got Priority 👑" if has_priority else "Hey! 🧄"
+    return (f"{hello} What can I do for you? If something isn't working, tell me what you were doing and add the "
+            "error code or a screenshot.")
 
 
 def priority_role_question(text: str) -> bool:

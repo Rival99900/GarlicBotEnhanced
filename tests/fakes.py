@@ -68,5 +68,11 @@ def sent_view(mock):
 
 
 def sent_text(mock):
-    """The text of the card passed to the last reply/send call."""
-    return view_text(sent_view(mock))
+    """The text passed to the last reply/send call: of a card, or of a normal message."""
+    call = mock.await_args
+    text = next((value for value in (*call.args, call.kwargs.get("content")) if isinstance(value, str)), None)
+    if text is None:
+        return view_text(sent_view(mock))
+    assert "view" not in call.kwargs, "Discord refuses text beside a Components V2 card"
+    assert len(text) <= 2000, "too long for a normal message"
+    return text

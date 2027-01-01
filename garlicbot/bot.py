@@ -37,12 +37,12 @@ from . import (
     support,
     tickets,
 )
-from .answers import answer_cards, bot_card
+from .answers import answer_messages, bot_card
 from .config import log
 from .gt_discord import GT_ERROR_RE, authorized, handle_gt_mention, register_gt_diagnostics, response_view
 from .members import has_priority, has_roles, is_staff, may_show_guides
 from .status import closed_message, save_closed_message, status_card
-from .ui import Colors, Link, answer_for, card, message_text, reply_card, send_card, with_footer
+from .ui import Colors, Link, answer_for, card, message_text, reply_card, reply_text, send_card, with_footer
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -55,6 +55,16 @@ emoji_import.register(bot)
 free_save.register(bot)
 savedb.register(bot)
 guides.register(bot, gt_diagnostics)
+# The AI may only name commands that exist here and that every member can use.
+chat.commands.update({
+    "wiki": "opens a wiki guide with its steps as pictures, or finds an error message",
+    "error": "explains a PlayStation or GarlicTransfer error code",
+    "priority": "shows the Priority plans",
+})
+if bot.tree.get_command("savedb"):
+    chat.commands["savedb"] = f"searches community saves for a game, only in the {config.SAVES_CHANNEL} channel"
+if free_save.ENABLED:
+    chat.commands["free-save"] = "decrypts, encrypts or re-signs a save in private, in my DMs"
 
 _mention_cooldowns: dict[int, float] = {}
 _cooldown_told: dict[int, float] = {}  # member -> the cooldown they were already told about
@@ -152,7 +162,8 @@ async def error_command(interaction: discord.Interaction, code: app_commands.Ran
     await interaction.followup.send(view=view, files=files, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
-async def _private_cards(message: discord.Message, asker) -> list:
+async def _private_answer(message: discord.Message, asker) -> list:
+    """Cards, or the text of a normal message."""
     code = GT_ERROR_RE.search(message.content or "")
     if code and (entry := gt_diagnostics.get(code[0].upper())):
         return [with_footer(response_view(entry))]
@@ -167,7 +178,7 @@ async def _private_cards(message: discord.Message, asker) -> list:
         await chat.wiki.refresh()
         return [chat.no_answer_card(message_text(message))]
     answer = await chat.private_answer(message, asker, bot.user)
-    return answer_cards(answer) if answer else [chat.no_answer_card(message_text(message))]
+    return answer_messages(answer) if answer else [chat.no_answer_card(message_text(message))]
 
 
 @bot.tree.context_menu(name="Ask GarlicBot")
@@ -185,8 +196,9 @@ async def ask_garlicbot(interaction: discord.Interaction, message: discord.Messa
         return
     _mention_cooldowns[interaction.user.id] = now
     await interaction.response.defer(ephemeral=True, thinking=True)
-    for view in await _private_cards(message, interaction.user):
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    for part in await _private_answer(message, interaction.user):
+        form = {"content": part, "suppress_embeds": True} if isinstance(part, str) else {"view": part}
+        await interaction.followup.send(**form, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     log.info("  private answer for %s in #%s", interaction.user.display_name, message.channel)
 
 
@@ -547,14 +559,12 @@ async def _reply_error_code(message: discord.Message, code: str) -> None:
 
 
 async def _ask_what_they_need(message: discord.Message) -> None:
-    """A mention without a question. Does not start the cooldown, so they can answer at once."""
+    """A hello, or a mention without a question. Does not start the cooldown, so they can ask at once."""
     now = time.monotonic()
     if now - _asked_what.get(message.author.id, float("-inf")) < config.MENTION_COOLDOWN:
         return
     _asked_what[message.author.id] = now
-    await reply_card(message, bot_card(support.what_do_you_need(has_priority(message.author)),
-                                       mention=chat.mentions([message.author])),
-                     allowed_mentions=chat.pings([message.author]))
+    await reply_text(message, support.what_do_you_need(has_priority(message.author)))
 
 
 async def _question_without_text(message: discord.Message) -> str:
@@ -607,11 +617,11 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
             return True
         original = await chat.replied_to(message)
         code = playstation_errors.find_code(getattr(original, "content", "") or "")
-    elif has_priority(message.author) and support.priority_question(clean):
+    elif (support.greeting(clean) and not message.reference and not chat.has_images(message)) or (has_priority(message.author) and support.priority_question(clean)):
         await _ask_what_they_need(message)
         return True
     is_modlog = message.channel.name == config.LOG_CHANNEL_NAME
-    if not is_modlog:
+    if not is_modlog and not is_staff(message.author):  # staff answer for others, often several at once
         now = time.time()
         started = _mention_cooldowns.get(message.author.id, 0)
         wait = config.MENTION_COOLDOWN - (now - started)
@@ -620,8 +630,9 @@ async def _answer_mention(message: discord.Message, text: str) -> bool:
                 if len(_cooldown_told) > 1000:
                     _cooldown_told.clear()
                 _cooldown_told[message.author.id] = started
-                await reply_card(message, bot_card(f"Try again in {int(wait) + 1} seconds.", footer=None),
-                                 mention_author=False, delete_after=wait + 1)  # gone when they can ask again
+                answer_for.set(((), False))  # about the one who asked, also after "answer him"
+                # Discord counts down by itself, and the message is gone when they can ask again.
+                await reply_text(message, f"⏳ One question at a time. Ask me again <t:{int(now + wait) + 1}:R>.", delete_after=wait + 1)
             return True
         _mention_cooldowns[message.author.id] = now
     if support.latest_release_requested(clean):

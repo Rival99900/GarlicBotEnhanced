@@ -80,7 +80,9 @@ class AnswerCardTests(unittest.TestCase):
         self.assertTrue(text.startswith("## Fix the firewall"))
         self.assertNotIn("\n---\n", text)
         self.assertIn("# --- not a divider", text)
-        self.assertTrue(text.endswith("[GarlicTransfer](https://github.com/earthonion/GarlicTransfer/releases/latest)\n" + FOOTER))
+        self.assertTrue(text.endswith("-# Never turn the firewall off.\n" + FOOTER))
+        self.assertEqual([item.label for item in view.walk_children() if isinstance(item, discord.ui.Button)], ["GarlicTransfer"])
+        self.assertEqual(sum(isinstance(item, discord.ui.Separator) for item in view.walk_children()), 1)  # above the second section
 
     def test_short_answer_is_shown_as_it_is(self):
         view, = answer_cards("Yeah, it's free.")
@@ -114,7 +116,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
         prompt = provider.await_args.args[0]
         self.assertGreater(prompt.index("Reply in the language of the message above"), prompt.index("comment je décrypte"))
         self.assertIn("French gets French", prompt)
-        self.assertIn("Discord Markdown", prompt)
+        self.assertIn("Discord Markdown", provider.await_args.kwargs["system_prompt"])
         # French help questions get the same context as English ones.
         self.assertIn("SOURCE", provider.await_args.kwargs["system_prompt"])
 
@@ -146,9 +148,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
     async def test_member_mentions_stay_readable_and_silent(self):
         message, _ = await self.ask("who fixed it", answer="<@333333333333333333> did.")
         self.assertIn("<@333333333333333333> did.", sent_text(message.reply))
-        self.assertEqual(message.reply.await_args.kwargs["allowed_mentions"].to_dict(),
-                         {"parse": [], "users": [111]})
-        self.assertFalse(message.reply.await_args.kwargs["mention_author"])
+        self.assertEqual(message.reply.await_args.kwargs["allowed_mentions"].to_dict(), {"parse": [], "replied_user": True})
 
     async def test_the_mention_is_above_the_card(self):
         def parts(mock):
@@ -161,11 +161,11 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
             message = fake_message("can you help out <@333> with this error?", user=bot_user())
             message.id = 5100 + staff
             message.mentions.append(discord.Object(333))
-            with patch("garlicbot.ai.ask", AsyncMock(return_value="<@333>, do not delete it.")), \
+            with patch("garlicbot.ai.ask", AsyncMock(return_value="<@333>, do this:\n1. Do not delete it.")), \
                     patch.object(chat, "is_staff", lambda user, staff=staff: staff):
                 await chat.reply(message, message.content, bot_user())
             sent = message.channel.send if staff else message.reply
-            self.assertEqual(parts(sent), ("<@333>", "do not delete it.", FOOTER))
+            self.assertEqual(parts(sent), ("<@333>", "do this:\n1. Do not delete it.", FOOTER))
 
     def test_a_name_without_a_mention(self):
         members = [SimpleNamespace(id=number, bot=False, display_name=shown, global_name=None, name=name) for number, shown, name in (
@@ -223,8 +223,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
             else:
                 message.channel.send.assert_not_awaited()
                 message.reply.assert_awaited_once()
-                self.assertEqual(message.reply.await_args.kwargs["allowed_mentions"].to_dict(),
-                                 {"parse": [], "users": [111]})
+                self.assertEqual(message.reply.await_args.kwargs["allowed_mentions"].to_dict(), {"parse": [], "replied_user": True})
 
     async def test_images_are_alone_in_their_folder_and_removed(self):
         seen = {}

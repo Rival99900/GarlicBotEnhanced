@@ -19,7 +19,7 @@ from discord import app_commands, ui
 
 from . import config, free_save, games
 from .config import log
-from .ui import NO_PINGS, WIKI_LINK, Colors, Link, card, escape, with_footer
+from .ui import NO_PINGS, SEP, WIKI_LINK, Colors, Link, card, escape, link_button, with_footer
 
 SEARCH_TIMEOUT = 15
 SUGGEST_TIMEOUT = 2.2  # Discord waits three seconds for suggestions
@@ -296,14 +296,16 @@ async def search(game: str, platform: str | None = None) -> Found:
 
 # Cards --------------------------------------------------------------------
 
-def _save_text(save: Save) -> str:
+def _save_row(save: Save, name_it: bool) -> ui.Section:
+    """One save with its own button. name_it: the card has saves of more than one game."""
     # Written by members of the website, so links in it are not shown.
     words = " ".join(URL_RE.sub("(link removed)", save.description).split())
     words = words if len(words) <= 150 else words[:149].rstrip() + "…"
     details = " · ".join(part for part in (
-        save.platform, save.region, f"`{save.title_id}`", f"👍 {save.score}" if save.score > 0 else "") if part)
-    game = escape(save.game.replace("[", "(").replace("]", ")"))  # brackets would break the link
-    return (f"**[{game}]({config.SAVEDB_URL}/{save.id})**\n{escape(words) or 'No description'}\n-# {details}")
+        save.platform, save.region, f"`{save.title_id}`", f"👍\u00a0{save.score}" if save.score > 0 else "") if part)
+    lines = [f"**{escape(save.game)}**"] if name_it else []
+    return ui.Section("\n".join([*lines, escape(words) or "*No description*", f"-# {details}"]),
+                      accessory=link_button(Link("Open", f"{config.SAVEDB_URL}/{save.id}")))
 
 
 def _database_link() -> Link:
@@ -324,7 +326,9 @@ class SavesView(ui.LayoutView):
         super().__init__(timeout=VIEW_TIMEOUT)
         self.name, self.saves, self.more, self.user_id = found.name, found.saves, found.more, user_id
         self.note = found.note
-        if len(called := {save.game for save in self.saves}) == 1:
+        called = {save.game for save in self.saves}
+        self.one_game = len(called) == 1
+        if self.one_game:
             self.name = called.pop()
         self.page, self.message = 0, None
         self.build()
@@ -334,23 +338,27 @@ class SavesView(ui.LayoutView):
         return (len(self.saves) + PER_PAGE - 1) // PER_PAGE
 
     def build(self, buttons: bool = True) -> None:
+        """Title, one row per save with a line above it, the pages, then the links."""
         self.clear_items()
-        actions = []
-        if buttons and self.pages > 1:
-            for label, emoji, step in (("Previous", "◀️", -1), ("Next", "▶️", 1)):
-                button = ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.secondary,
-                                   disabled=not 0 <= self.page + step < self.pages)
-                button.callback = self._turn(step)
-                actions.append(button)
-        shown = self.saves[self.page * PER_PAGE:(self.page + 1) * PER_PAGE]
-        total = f"**{len(self.saves)}** community save" + ("s" if len(self.saves) != 1 else "")
-        if self.pages > 1:
-            total += f" · page {self.page + 1} of {self.pages}"
-        card("💾 Closest saves" if self.note else f"💾 Saves for {escape(self.name)}", self.note, total, *map(_save_text, shown),
-             MORE_TEXT if self.more else None,
-             "-# Pick the same platform and region as your game, and back up your own save first.",
-             color=Colors.INFO, links=[_database_link(), WIKI_LINK], actions=actions, view=self)
+        title = "### 💾 " + ("Closest saves" if self.note and not self.one_game else escape(self.name))
+        count = f"-# {len(self.saves)} community save" + ("s" if len(self.saves) != 1 else "")
+        rows = []
+        for save in self.saves[self.page * PER_PAGE:(self.page + 1) * PER_PAGE]:
+            rows += [SEP, _save_row(save, not self.one_game)]
+        pages = ui.ActionRow(*self._page_buttons()) if buttons and self.pages > 1 else None
+        if not pages and self.pages > 1:
+            count += f" · page {self.page + 1} of {self.pages}"
+        tip = "-# Pick the platform and region of your game, and back up your own save first."
+        card(None, f"{title}\n{count}", self.note, *rows, pages, SEP, f"{MORE_TEXT}\n{tip}" if self.more else tip,
+             color=Colors.INFO, links=[_database_link(), WIKI_LINK], view=self)
         with_footer(self)
+
+    def _page_buttons(self) -> list[ui.Button]:
+        before, after = (ui.Button(emoji=emoji, style=discord.ButtonStyle.primary, disabled=not 0 <= self.page + step < self.pages)
+                         for emoji, step in (("◀️", -1), ("▶️", 1)))
+        before.callback, after.callback = self._turn(-1), self._turn(1)
+        place = ui.Button(label=f"Page {self.page + 1} of {self.pages}", style=discord.ButtonStyle.secondary, disabled=True)
+        return [before, place, after]
 
     def _turn(self, step: int):
         async def turn(interaction: discord.Interaction) -> None:

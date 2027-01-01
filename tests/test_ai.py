@@ -68,7 +68,7 @@ class ClaudeCliTests(unittest.IsolatedAsyncioTestCase):
 
 class ShortenTests(unittest.TestCase):
     def test_a_long_history_never_hides_the_question(self):
-        text = ai._shorten("RULES " + "é" * 50_000 + " my question", 24_000)
+        text = ai.shorten("RULES " + "é" * 50_000 + " my question", 24_000)
         self.assertLessEqual(len(text.encode()), 24_000)
         self.assertTrue(text.startswith("RULES") and text.endswith("my question"))
 

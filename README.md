@@ -65,10 +65,13 @@ See [`poc/70-queue-monitor.conf`](poc/70-queue-monitor.conf) for a systemd examp
 Providers are tried in order until one answers: Claude CLI, Gemini, Gemini fallback, Kimi, Ollama. A question gets a second try when they fail at once. If none answers, the card has a **Try again** button and links to the wiki pages that fit.
 
 - Answers use the language of the message.
+- A short answer is a normal message. An answer with steps, sections or code is a card, with a line between its sections and the links at its end as buttons. Discord allows 2000 characters in a message and 4000 in a card, so a longer answer becomes several cards (`answers.py`).
+- The AI gets the question last and apart from everything else, then what this member and the bot said before, and only a few lines of the other members. It reads more of the channel when the question is about others, like "did anyone else get this?" (`conversation.py`).
+- `@GarlicBot answer him`, as a reply to a message, answers that message for its author.
 - The [wiki](https://wiki.garlicsaves.com/) is read once an hour. The AI gets the topics that fit the question and links to them.
 - Claude and Gemini can read screenshots, also from the message a member replies to.
 - **Ask GarlicBot** in the menu of any message (Apps) gives an answer only the member sees.
-- A mention without a question gets "What do you need help with?".
+- A hello or a mention without a question gets "What can I do for you?" and does not start the cooldown.
 - Members vote on answers with ✅ and ❌. Staff receive a negative vote count and a link to the original Discord message. The feedback database keeps IDs, timestamps and votes for 90 days with hourly cleanup. It stores no question or answer text. Discord controls retention of staff posts. The bot needs **Add Reactions**.
 - For staff reports, explicitly deny **View Channel** to @everyone. Only roles with server-wide Manage Messages or Administrator and the bot itself may have explicit grants. Public or ambiguous destinations are skipped.
 - Chat and moderation wait in separate lanes, so moderation never delays a question.
@@ -98,7 +101,7 @@ Cards are private. Only administrators and roles with Admin, Mod, Helper, Develo
 
 ### 💾 `/savedb`
 
-Searches the community saves of [Save DB](https://garlicsaves.com/savedb) by name or title ID, with suggestions while typing. Short names and numbers work: `gta 6`, `rdr2`, `bo3`, `spiderman 2` (`games.py` has the list). Without a match it tries typos, the same series and the other console, and only the member who searched sees those. Five saves per page, the best score first, each with a link to the site. Nothing is downloaded or posted as a file.
+Searches the community saves of [Save DB](https://garlicsaves.com/savedb) by name or title ID, with suggestions while typing. Short names and numbers work: `gta 6`, `rdr2`, `bo3`, `spiderman 2` (`games.py` has the list). Without a match it tries typos, the same series and the other console, and only the member who searched sees those. Five saves per page, the best score first, each with a button to its page on the site. Nothing is downloaded or posted as a file.
 
 It only works in the channel of `GARLICBOT_SAVES_CHANNEL` and its threads. Emojis in the channel name don't matter, so `💾・saves` is `saves`. It uses the key of `/free-save`, but `GARLICBOT_FREE_SAVE` can stay off. Without a key the command doesn't exist.
 
@@ -122,7 +125,7 @@ The same message four times within a minute, in one or several channels, is repo
 
 ### 🚦 Limits
 
-- Mentions: one question every 30 seconds per member. Asking sooner gets one "Try again" note that deletes itself.
+- Mentions: one question every 30 seconds per member, staff excepted. Asking sooner gets one note with a countdown that deletes itself.
 - Queue and Priority cards: one of a kind per channel in a minute, then a 👆.
 - Error codes: three different ones per member in 30 seconds, then a ⏳. The same code again gets a 👆.
 

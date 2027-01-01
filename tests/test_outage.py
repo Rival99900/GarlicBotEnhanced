@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from fakes import bot_user, channel, sent_view
+from fakes import bot_user, channel, sent_text, sent_view
 from fakes import message as fake_message
 from garlicbot import bot as garlicbot
 from garlicbot import chat, config, outage, playstation_errors
@@ -107,14 +107,13 @@ class PrivateAnswerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_the_member_sees_the_answer(self):
         message = fake_message("my transfer stops at 50%")
-        with patch("garlicbot.chat._history", AsyncMock()) as history, patch("garlicbot.outage.note_answer", AsyncMock()) as note:
+        with patch("garlicbot.conversation.before", AsyncMock()) as history, patch("garlicbot.outage.note_answer", AsyncMock()) as note:
             interaction, provider = await self.ask(message)
         history.assert_not_awaited()
         note.assert_not_awaited()
         sent = interaction.followup.send
         self.assertTrue(sent.await_args.kwargs["ephemeral"])
-        self.assertIn("Restart it.", view_text(sent_view(sent)))
-        self.assertNotIn("[[", view_text(sent_view(sent)))
+        self.assertEqual(sent_text(sent), "Restart it.")
         self.assertIn("my transfer stops at 50%", provider.await_args.args[0])
         message.reply.assert_not_awaited()
         message.channel.send.assert_not_awaited()
@@ -146,7 +145,7 @@ class PrivateAnswerTests(unittest.IsolatedAsyncioTestCase):
         message.id = 9100
         with patch("garlicbot.ai.ask", AsyncMock(return_value="Do this.\n[[problem: none]]")):
             await chat.reply(message, "help", bot_user())
-        self.assertNotIn("[[", view_text(sent_view(message.reply)))
+        self.assertEqual(sent_text(message.reply), "Do this.")
 
 
 if __name__ == "__main__":

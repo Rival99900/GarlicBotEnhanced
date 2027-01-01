@@ -2,10 +2,11 @@
 
 Every message GarlicBot writes itself (status, error codes, tickets, mod-log,
 DMs) is a card: a coloured container with a title, a few blocks of text,
-separators and link buttons. AI chat answers also use cards.
+separators and link buttons.
 
 Discord limits a Components V2 message to 4000 characters of text in total,
-so cards are trimmed to fit instead of failing to send.
+so cards are trimmed to fit instead of failing to send. Short AI answers are
+normal messages: see answers.answer_messages and reply_text.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from discord import ui
 from . import config
 
 TEXT_LIMIT = 4000
+MESSAGE_LIMIT = 2000  # a normal message, without a card
 TITLE_LIMIT = 256
 NO_PINGS = discord.AllowedMentions.none()
 # Who the answer to the current message is for, when a member asked the bot to help somebody else.
@@ -235,6 +237,19 @@ async def reply_card(message: discord.Message, view: ui.LayoutView, *, footer: b
     kwargs.setdefault("allowed_mentions", discord.AllowedMentions(
         everyone=False, roles=False, users=False, replied_user=not mentioned))
     return await message.reply(view=view, **kwargs)
+
+
+async def reply_text(message: discord.Message, text: str, **kwargs) -> discord.Message:
+    """Reply with a normal message, for something short that needs no card. Pings the same members as reply_card."""
+    helped, notify = answer_for.get()
+    kwargs.setdefault("suppress_embeds", True)  # no big preview under a link
+    if helped:
+        kwargs.setdefault("allowed_mentions", discord.AllowedMentions(
+            everyone=False, roles=False, users=list(helped) if notify else [], replied_user=False))
+        names = " ".join(f"<@{user.id}>" for user in list(helped)[:5])
+        return await message.channel.send(f"{names} {text}"[:MESSAGE_LIMIT], **kwargs)
+    kwargs.setdefault("allowed_mentions", discord.AllowedMentions(everyone=False, roles=False, users=False, replied_user=True))
+    return await message.reply(text[:MESSAGE_LIMIT], mention_author=True, **kwargs)
 
 
 async def send_card(destination: discord.abc.Messageable, view: ui.LayoutView, *, footer: bool = True,

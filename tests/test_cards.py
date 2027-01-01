@@ -365,14 +365,14 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("[Wiki]", view_text(with_footer(answers.bot_card("x" * 3990, None))))
 
     async def test_mention_without_a_question_asks_what_they_need(self):
-        for priority, texts in ((False, ("<@222>",)), (True, ("<@222>", "<@222> priority", "<@222> prio?"))):
+        for priority, texts in ((False, ("<@222>", "<@222> hey bot", "<@222> Hello!")), (True, ("<@222>", "<@222> priority", "<@222> prio?", "<@222> hey bot"))):
             for text in texts:
                 with self.subTest(text=text, priority=priority), \
                         patch.object(garlicbot, "has_priority", lambda user, value=priority: value), \
                         patch.object(autoresponse, "has_priority", lambda user, value=priority: value):
                     garlicbot._asked_what.clear()
                     message = await self.ask(text, mention=True)
-                    self.assertIn("What do you need help with?", sent_text(message.reply))
+                    self.assertIn("What can I do for you?", sent_text(message.reply))
                     self.assertEqual("Priority" in sent_text(message.reply), priority)
         chat.reply.assert_not_awaited()
         self.assertEqual(garlicbot._mention_cooldowns, {})  # they can answer at once
@@ -518,9 +518,9 @@ class CannedAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(support.latest_release_requested("what firmware is the latest"))
 
     async def test_mention_cooldown_explains_the_wait(self):
-        await self.ask("<@222> hello there", mention=True)
-        second = await self.ask("<@222> hello again", mention=True)
-        self.assertIn("Try again in", view_text(sent_view(second.reply)))
+        await self.ask("<@222> how do i start", mention=True)
+        second = await self.ask("<@222> and after that", mention=True)
+        self.assertRegex(sent_text(second.reply), r"Ask me again <t:\d+:R>")
         self.assertEqual(chat.reply.call_count, 1)
 
 

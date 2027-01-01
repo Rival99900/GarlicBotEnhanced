@@ -15,8 +15,8 @@ from types import SimpleNamespace
 import discord
 from discord import ui
 
-from . import ai, config, feedback, knowledge, outage, queue_monitor, wiki
-from .answers import answer_cards, bot_card, without_opening_mentions
+from . import ai, config, conversation, feedback, knowledge, outage, queue_monitor, wiki
+from .answers import answer_cards, answer_messages, without_opening_mentions
 from .config import log
 from .members import has_priority, is_staff
 from .prompts import (
@@ -32,7 +32,6 @@ from .prompts import (
 from .support import ENGLISH_WORDS, help_wanted, maybe_not_english
 from .ui import (
     AI_FOOTER,
-    FOOTER_RE,
     NO_PINGS,
     WIKI_LINK,
     Colors,
@@ -43,6 +42,7 @@ from .ui import (
     link_button,
     message_text,
     reply_card,
+    reply_text,
     send_card,
     with_footer,
 )
@@ -63,10 +63,11 @@ NOT_A_NAME = ENGLISH_WORDS | frozenset("""
 me him us our user users member members guy guys person people someone somebody everyone everybody anyone anybody
 bro dude man this that with out please pls plz again more fixing getting setting finding using whoever the
 """.split())
-ANSWER_THAT_MESSAGE = ("[no text: they mentioned you on the message they replied to. Answer that message, for its author, "
-                       "in its language]")
-EXPLAIN_THAT_MESSAGE = ("[they selected that message and ask you privately about it: explain the problem in it and how to "
+# Requests instead of a question: the message they are about is the question.
+ANSWER_THAT_MESSAGE = "[they mentioned you on this message: answer it, for its author, in its language]"
+EXPLAIN_THAT_MESSAGE = ("[they selected this message and ask you privately about it: explain the problem in it and how to "
                         "fix it, in its language. If there is no problem in it, explain what it means]")
+OPENING_MENTION_RE = re.compile(r"\W*<@!?(\d+)>")
 HELP_OUT_RE = re.compile(r"\b(help|assist|tell|explain|show|answer)\b", re.I)
 # A request to pass something on, not any sentence with these words ("what does this error message mean").
 OUTBOUND_WORDS_RE = re.compile(
@@ -74,6 +75,7 @@ OUTBOUND_WORDS_RE = re.compile(
 POST_WORDS_RE = re.compile(r"\b(?:ask|tell|say|post|send|write|announce|message|reply|answer|respond|let)\b", re.I)
 
 _last_react = 0.0
+commands: dict[str, str] = {}  # the slash commands every member can use, filled in by bot.py
 
 
 def no_answer_card(question="", *, mention="", retry=False):
@@ -158,29 +160,26 @@ async def _channel_today(channel, cutoff) -> list[str]:
     return lines
 
 
-async def _history(message: discord.Message, text: str, bot_user, is_modlog: bool) -> list[str]:
+async def _modlog_history(message: discord.Message, text: str, bot_user) -> str:
+    """The last entries of the mod-log, and the messages of today when staff ask for a summary."""
     lines = []
     try:
-        async for msg in message.channel.history(limit=15 if is_modlog else 100, before=message):
-            if is_modlog and (msg.embeds or msg.components):
+        async for msg in message.channel.history(limit=15, before=message):
+            if msg.embeds or msg.components:
                 lines.append(message_text(msg).replace("\n", " | ")[:600])
-            elif msg.content or (msg.author.id == bot_user.id and (msg.embeds or msg.components)):
+            elif msg.content:
                 author = "garlicbot" if msg.author.id == bot_user.id else f"{msg.author.display_name} (<@{msg.author.id}>)"
-                text_of = FOOTER_RE.sub("", message_text(msg)).strip()
-                lines.append(f"{author}: {text_of[:600]}")
+                lines.append(f"{author}: {msg.content[:600]}")
     except discord.HTTPException as exc:
         log.info("  could not read history of #%s: %s", message.channel.name, exc)
-
-    if is_modlog and SUMMARY_RE.search(text) and message.guild:
+    lines.reverse()
+    if SUMMARY_RE.search(text) and message.guild:
         cutoff = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        sections = []
         for name in config.SUMMARY_CHANNELS:
             channel = discord.utils.get(message.guild.text_channels, name=name)
             if channel and (today := await _channel_today(channel, cutoff)):
-                sections.append(f"--- #{name} (today, {len(today)} messages) ---\n" + "\n".join(today))
-        if sections:
-            lines.insert(0, "CROSS-CHANNEL MESSAGES FROM TODAY:\n" + "\n\n".join(sections) + "\n--- end cross-channel ---")
-    return lines
+                lines.append(f"--- #{name} (today, {len(today)} messages) ---\n" + "\n".join(today))
+    return "Channel history (oldest first):\n" + "\n".join(lines) + "\n\n" if lines else ""
 
 
 def _target_channel(message: discord.Message, text: str):
@@ -244,26 +243,36 @@ def has_images(message) -> bool:
                for attachment in getattr(message, "attachments", None) or [])
 
 
-async def _context(message, text, original, bot_user, is_modlog: bool = False) -> str:
-    """The channel history, then the message this question is about."""
-    context = ""
-    if lines := await _history(message, text, bot_user, is_modlog):
-        lines.reverse()
-        context = "Channel history (oldest first):\n" + "\n".join(lines) + "\n\n"
-    if original and (quoted := FOOTER_RE.sub("", message_text(original)).strip()):
-        author = "garlicbot" if original.author.id == bot_user.id else original.author.display_name
-        context += f"The next message is a reply to this one, from {author}:\n{quoted[:1500]}\n\n"
-    return context
+@dataclass
+class _Question:
+    """What the AI has to answer, apart from everything around it."""
+    text: str  # the words to answer, which also decide the language
+    author: object  # who wrote them
+    about: str = ""  # a request about that message, or the message it replies to, for the prompt
+
+    @property
+    def prompt(self) -> str:
+        return self.about + conversation.question(self.author, self.text)
+
+
+def _question(message, text: str, original, helped, bot_user) -> _Question:
+    """"@bot answer him" on a message: the question is that message, not "answer him"."""
+    if original is not None and original.author.id != bot_user.id and (
+            text == ANSWER_THAT_MESSAGE or any(user.id == original.author.id for user in helped)):
+        return _Question(conversation.read_text(original), original.author, conversation.request(message.author, text))
+    about = conversation.quoted(original, bot_user) if original is not None else ""
+    return _Question(text, message.author, about)
 
 
 async def private_answer(selected: discord.Message, asker, bot_user) -> str:
     """The answer to "Ask GarlicBot" on a message. Only the member who asked sees it."""
-    question = SimpleNamespace(author=asker, guild=selected.guild, channel=selected.channel)
-    context = "Selected message:\n" + message_text(selected)[:1500] + "\n\n"
+    place = SimpleNamespace(author=asker, guild=selected.guild, channel=selected.channel)
+    words = conversation.read_text(selected)
+    question = _Question(words, selected.author, conversation.request(asker, EXPLAIN_THAT_MESSAGE))
     with tempfile.TemporaryDirectory(prefix="garlicbot_images_") as folder:
         images = await download_images(selected, os.path.realpath(folder))
         await wiki.refresh()
-        answer = await _ask(question, EXPLAIN_THAT_MESSAGE, context, images, bot_user, False, message_text(selected))
+        answer = await _ask(place, question, images=images, topic=words, private=True)
     answer, _ = outage.split_label(answer)
     return answer
 
@@ -278,17 +287,34 @@ class _Answer:
     images: bool
 
 
+def _for_somebody_else(answer: str, people) -> bool:
+    """Whether the answer starts with a mention of a member who has nothing to do with the question."""
+    match = OPENING_MENTION_RE.match(answer)
+    return bool(match) and int(match[1]) not in {user.id for user in people}
+
+
 async def _answer(message, text: str, bot_user, is_modlog: bool) -> _Answer:
     original = await replied_to(message)
-    context = await _context(message, text, original, bot_user, is_modlog)
     helped = helped_members(message, text, original, bot_user)
+    question = _question(message, text, original, helped, bot_user)
+    people = [message.author, question.author, *helped, *message.mentions, *([original.author] if original else [])]
+    if is_modlog:
+        background = await _modlog_history(message, text, bot_user)
+    else:
+        background = await conversation.before(message, question.text, [question.author, *helped], bot_user, original)
     source = original if original and has_images(original) and not has_images(message) else message
     topic = text + " " + (message_text(original) if original else "")
     with tempfile.TemporaryDirectory(prefix="garlicbot_images_") as folder:
         # The AI may only read inside this folder, so it holds nothing else.
         images = await download_images(source, os.path.realpath(folder))
         await wiki.refresh()
-        answer = await _ask(message, text, context, images, bot_user, is_modlog, topic, helped)
+        asked = dict(images=images, is_modlog=is_modlog, topic=topic, helped=helped)
+        answer = await _ask(message, question, background, **asked)
+        if (background and not is_modlog and not OUTBOUND_WORDS_RE.search(text)
+                and not conversation.ABOUT_OTHERS_RE.search(question.text) and _for_somebody_else(answer, people)):
+            log.warning("  the AI answered another member, asking again without the channel")
+            second = await _ask(message, question, **asked)
+            answer = second if not _for_somebody_else(second, people) else ""
     answer, problem = outage.split_label(answer)
     about = original if original and original.author.id != bot_user.id and (helped or source is original) else message
     return _Answer(answer, problem, topic, helped, about, bool(images))
@@ -337,6 +363,7 @@ async def retry_answer(message: discord.Message, text: str, bot_user, sent) -> N
     if not result.text:
         await sent.edit(view=no_answer_card(result.topic, mention=mention, retry=True), allowed_mentions=NO_PINGS)
         return
+    # Discord can't turn a card back into a normal message, so this is always a card.
     first, *rest = answer_cards(without_opening_mentions(result.text, [message.author]), mention)
     await sent.edit(view=first, allowed_mentions=NO_PINGS)
     for view in rest:
@@ -346,15 +373,15 @@ async def retry_answer(message: discord.Message, text: str, bot_user, sent) -> N
         await _note(message, result)
 
 
-async def _ask(message, text, context, images, bot_user, is_modlog, topic="", helped=()) -> str:
-    base_prompt = (MODLOG_PROMPT if is_modlog else HISTORY_PROMPT) + DISCORD_STYLE
-    if images:
-        base_prompt += IMAGE_RULE
-    prompt = base_prompt + context + f"{message.author.display_name} (<@{message.author.id}>): {text}\n\n{FOCUS_RULE}\n\n{LANGUAGE_RULE}\n\n"
+async def _ask(message, question: _Question, background: str = "", *, images=(), is_modlog=False, topic="", helped=(),
+               private=False) -> str:
+    prompt = f"{background}{question.prompt}{FOCUS_RULE}\n\n{LANGUAGE_RULE}\n\n"
     prompt += "garlicbot:" if is_modlog else f"{PROBLEM_RULE}\n\ngarlicbot:"
 
-    # Notes about this question come first: a very long context is cut at the end.
-    system = []
+    # The rules and the notes about this question come first: a very long context is cut at the end.
+    system = [(MODLOG_PROMPT if is_modlog else HISTORY_PROMPT).strip(), DISCORD_STYLE.strip()]
+    if images:
+        system.append(IMAGE_RULE.strip())
     if not is_modlog:
         if helped:
             system.append("Write the answer to this member, not to the one who asked: " + mentions(helped))
@@ -365,15 +392,16 @@ async def _ask(message, text, context, images, bot_user, is_modlog, topic="", he
         if live := queue_monitor.status_location(message.guild):
             system.append(f"The live queue is posted in {live[0]}. Write that channel exactly like this when you "
                           "point to it. You do not have the current numbers yourself.")
+        if commands:
+            system.append("Commands members can type here. Name one when it does what they need:\n"
+                          + bullet_list(f"`/{name}` {what}" for name, what in commands.items()))
         system.append(knowledge.knowledge())
         # Only English words can be matched with the wiki, so other languages get all of it.
-        system.append(wiki.context(topic or text, everything=maybe_not_english(topic if text.startswith("[") else text),
+        system.append(wiki.context(topic or question.text, everything=maybe_not_english(question.text),
                                    always=("error-codes",) if images else ()))
-        if text != EXPLAIN_THAT_MESSAGE and (message.channel.name == config.HELP_CHANNEL or help_wanted(text)):
+        if not private and (message.channel.name == config.HELP_CHANNEL or help_wanted(question.text)):
             system.append(knowledge.source_context())
-    system_prompt = "\n\n".join(part for part in system if part)
-
-    answer = await ai.ask(prompt, system_prompt=system_prompt or None, image_paths=images or None)
+    answer = await ai.ask(prompt, system_prompt="\n\n".join(part for part in system if part), image_paths=images or None)
     return LEAKED_MARKUP_RE.sub("", answer or "").strip()
 
 
@@ -415,24 +443,35 @@ def helped_members(message, text, original, bot_user) -> list:
 
 
 async def _publish(message, text, answer, bot_user, helped=()) -> None:
-    """Reply to the member, or post for staff who asked to tell someone something."""
+    """Reply to the member, or post for staff who asked to tell someone something.
+
+    answer_messages chooses between a normal message and cards. A normal message is a reply, which
+    shows who it is for, so only an answer for somebody else starts with a mention.
+    """
     target = _target_channel(message, text)
     others = list(helped)
     staff = is_staff(message.author)
     destination = target or message.channel
     if staff and (target or others or OUTBOUND_WORDS_RE.search(text)):
-        for view in answer_cards(without_opening_mentions(answer, others), mentions(others)):
-            sent = await send_card(destination, view, footer=False, allowed_mentions=pings(others))
+        for part in answer_messages(without_opening_mentions(answer, others), mentions(others)):
+            if isinstance(part, str):
+                sent = await destination.send(f"{mentions(others)} {part}".strip(), suppress_embeds=True, allowed_mentions=pings(others))
+            else:
+                sent = await send_card(destination, part, footer=False, allowed_mentions=pings(others))
         if target and target.id != message.channel.id:
             answer_for.set(((), False))  # this one is for the staff member
-            await reply_card(message, bot_card(f"Posted in {target.mention}."))
+            await reply_text(message, f"Posted in {target.mention}.")
         if others:
             await feedback.ask(sent)
     else:
         # "can you help @someone": show who the answer is for. Only staff can make the bot notify others.
         people = others or [message.author]
-        first, *rest = answer_cards(without_opening_mentions(answer, people), mentions(people))
-        sent = await reply_card(message, first, footer=not rest, allowed_mentions=pings([message.author]))
+        first, *rest = answer_messages(without_opening_mentions(answer, people), mentions(people))
+        if isinstance(first, str):
+            shown = first if not others or answer_for.get()[0] else f"{mentions(others)} {first}"
+            sent = await reply_text(message, shown)
+        else:
+            sent = await reply_card(message, first, footer=not rest, allowed_mentions=pings([message.author]))
         for view in rest:
             sent = await send_card(message.channel, view, footer=False)  # answer_cards adds it to the last one
         await feedback.ask(sent)

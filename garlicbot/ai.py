@@ -38,6 +38,7 @@ from .config import (
     OLLAMA_URL,
     log,
 )
+from .relay import shorten
 
 NO_IMAGES_NOTE = ("\n\nThe attached images could not be inspected. Say so explicitly, and answer only from the text. "
                   "Ask for the exact error text if needed.")
@@ -171,23 +172,13 @@ def _utf8_truncate(text, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
-def _shorten(text, limit):
-    """Cut the middle: the start holds the instructions, the end holds the question."""
-    data = text.encode("utf-8")
-    if len(data) <= limit:
-        return text
-    start = limit // 3
-    return "\n[...]\n".join(part.decode("utf-8", errors="ignore")
-                            for part in (data[:start], data[-(limit - start - 7):]))
-
-
 async def kimi_cli_call(prompt, system_prompt=None):
     if not _installed(KIMI_BIN):
         return None
     proc = None
     try:
         context = _utf8_truncate(system_prompt, 90_000) if system_prompt else ""
-        prompt = _shorten(prompt, 24_000)
+        prompt = shorten(prompt, 24_000)
         full_prompt = (
             "Answer with text only. Do not use tools or read/write files. "
             "Use the supplied support context and say when something is unresolved.\n\n"
@@ -358,7 +349,7 @@ async def relay_call(provider, prompt, system_prompt, image_paths=None):
             return None
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection("127.0.0.1", 18973, limit=128 * 1024), 3)
-        request = dict(provider=provider, token=token, prompt=prompt[:24000],
+        request = dict(provider=provider, token=token, prompt=shorten(prompt, 24_000),
                        system=(system_prompt or "")[:90000])
         if image_paths:
             request["images"] = await asyncio.to_thread(_relay_images, image_paths)

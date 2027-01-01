@@ -27,7 +27,20 @@ from .games import joined, words
 from .gt_discord import GT_ERROR_RE, response_text
 from .knowledge import word_set
 from .members import may_show_guides
-from .ui import FOOTER, NO_PINGS, Colors, Link, _clip, _walk_items, card, escape, link_button, numbered, with_footer
+from .ui import (
+    FOOTER,
+    NO_PINGS,
+    SEP,
+    Colors,
+    Link,
+    _clip,
+    _walk_items,
+    card,
+    escape,
+    link_button,
+    numbered,
+    with_footer,
+)
 
 PREFIX = "garlicbot:wiki:"
 SELECT_ID = PREFIX + "select"
@@ -384,6 +397,14 @@ def _guide_button(guide: Guide, origin: str, slot: int, primary: bool = False) -
     return _button(guide.title, _with_way(f"g:{guide.anchor}", origin), slot, "📖", discord.ButtonStyle.primary if primary else discord.ButtonStyle.secondary)
 
 
+def _with_lines(blocks: list) -> list:
+    """Without a picture: a line between the parts of the text and above the buttons."""
+    result = []
+    for block in filter(None, blocks):
+        result += [SEP, block] if result and isinstance(block, str) else [block]
+    return [*result, SEP] if result else []
+
+
 def _card(guide: Guide, blocks: list, buttons: list[ui.Button], target: str, shared: bool, helper: bool, drawn: list, picture: bool, color=Colors.INFO,
           way: str = ""):
     """blocks are the card as text, drawn is the same for pictures.py. With a picture only the menus of blocks are needed."""
@@ -394,13 +415,14 @@ def _card(guide: Guide, blocks: list, buttons: list[ui.Button], target: str, sha
         title, blocks = None, [gallery, *(block for block in blocks if isinstance(block, ui.Item))]
     rows = [ui.ActionRow(*buttons[start:start + 5]) for start in range(0, len(buttons), 5)]
     if links := _link_buttons(drawn, "" if shared else _with_way(target, way), guide.anchor):
-        rows.append(ui.ActionRow(*links))
+        rows += [SEP, ui.ActionRow(*links)] if rows else [ui.ActionRow(*links)]  # first the steps, then where the text links to
     last = []
     if helper and not shared:
         last = [_button("Send to chat", f"x:{target}", 9), _button("Send to someone", f"w:{target}", 9)]
-    view = with_footer(card(title, *blocks, *rows,
+    texts = [block for block in blocks if block] if picture else _with_lines(blocks)
+    view = with_footer(card(title, *texts, *rows,
                             "-# Press a button to get your own copy. Only you see it." if shared else None,
-                            ui.ActionRow(*last) if last else None, color=color),
+                            *([SEP, ui.ActionRow(*last)] if last else []), color=color),
                        _footer(guide.url))
     view.drawn = [("title", plain(guide.title)), *drawn]
     return view
@@ -642,6 +664,8 @@ async def _make_code(code: str, shared: bool, helper: bool, seconds: float,
     rows = [ui.ActionRow(*row) for row in (solutions, [link_button(link) for link in links], buttons) if row]
     if shared and any(getattr(item, "custom_id", None) for item in solutions):
         rows.append("-# Press a button to get your own copy. Only you see it.")
+    if not data:
+        said = _with_lines(["\n".join(said[:2]), *said[2:]])  # the meaning belongs to its title
     view = with_footer(card(title, *said, *rows, color=Colors.INFO), _footer(f"{config.WIKI_URL}/error-codes/", powered))
     _mark(view, f"@{member.id}" if member else "")
     return _still(view), files
